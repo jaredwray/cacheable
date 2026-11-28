@@ -87,7 +87,7 @@ describe("Keyv Cacheable Memory", () => {
 	});
 	test("should keep falsy values in has(), get(), and getMany()", async () => {
 		const keyvCacheableMemory = new KeyvCacheableMemory();
-		const falsyValues = [0, false, "", null];
+		const falsyValues = [0, false, "", null, NaN, 0n];
 		const keys = falsyValues.map((_, index) => `falsy${index}`);
 		await keyvCacheableMemory.setMany(
 			falsyValues.map((value, index) => ({ key: keys[index], value })),

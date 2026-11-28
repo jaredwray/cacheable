@@ -408,7 +408,7 @@ describe("CacheableMemory Has", async () => {
 	});
 	test("should return true for falsy values", () => {
 		const cache = new CacheableMemory();
-		const values = [0, false, "", null];
+		const values = [0, false, "", null, NaN, 0n];
 		for (const [index, value] of values.entries()) {
 			cache.set(`falsy${index}`, value);
 		}
@@ -418,7 +418,7 @@ describe("CacheableMemory Has", async () => {
 			expect(cache.has(key)).toBe(true);
 		}
 
-		expect(cache.hasMany(keys)).toEqual([true, true, true, true]);
+		expect(cache.hasMany(keys)).toEqual([true, true, true, true, true, true]);
 	});
 });
 
@@ -435,7 +435,7 @@ describe("CacheableMemory Take", async () => {
 	});
 	test("should take and delete falsy values", () => {
 		const cache = new CacheableMemory();
-		const values = [0, false, "", null];
+		const values = [0, false, "", null, NaN, 0n];
 		for (const [index, value] of values.entries()) {
 			cache.set(`falsy${index}`, value);
 		}
