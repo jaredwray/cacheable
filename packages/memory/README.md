@@ -363,6 +363,8 @@ Hooks are dispatched synchronously via `hookSync`, which **skips `async` handler
 
 ## CacheableMemory - API
 
+A returned `undefined` means no value. The cache treats `0`, `false`, `""`, `null`, `NaN`, and `0n` as valid values.
+
 * `set(key, value, ttl?)`: Sets a value in the cache.
 * `setMany([{key, value, ttl?}])`: Sets multiple values in the cache from `CacheableItem`.
 * `get(key)`: Gets a value from the cache.
