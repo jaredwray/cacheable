@@ -45,11 +45,16 @@ blocked() {
   echo "error: Safe Chain is not set up, so __CMD__ -m $1 is blocked; run bash ./scripts/setup-cloud-environment.sh" >&2
   exit 1
 }
+block_module() {
+  case "${1%%.*}" in pip | pipx | uv | poetry | pdm) blocked "$1" ;; esac
+}
+# Read a combined short option from left to right.
+# -W and -X consume the rest of that token.
 prev=""
 for arg in "$@"; do
   case "$prev" in
     -m)
-      case "${arg%%.*}" in pip | pipx | uv | poetry | pdm) blocked "$arg" ;; esac
+      block_module "$arg"
       break
       ;;
     -W | -X)
@@ -58,16 +63,45 @@ for arg in "$@"; do
       ;;
   esac
   case "$arg" in
-    -m?*)
-      module="${arg#-m}"
-      case "${module%%.*}" in pip | pipx | uv | poetry | pdm) blocked "$module" ;; esac
+    -c | --)
       break
       ;;
-    -m | -[!-]*m) prev="-m" ;;
-    -W | -X) prev="$arg" ;;
-    -c | --) break ;;
-    -*) prev="" ;;
-    *) break ;;
+    -W | -X)
+      prev="$arg"
+      ;;
+    -[!-]*)
+      rest="${arg#-}"
+      prev=""
+      while [[ -n "$rest" ]]; do
+        ch="${rest:0:1}"
+        rest="${rest:1}"
+        case "$ch" in
+          m)
+            if [[ -n "$rest" ]]; then
+              block_module "$rest"
+              break 2
+            fi
+            prev="-m"
+            break
+            ;;
+          c)
+            break 2
+            ;;
+          W | X)
+            if [[ -z "$rest" ]]; then
+              prev="-$ch"
+            fi
+            break
+            ;;
+        esac
+      done
+      ;;
+    -*)
+      prev=""
+      ;;
+    *)
+      break
+      ;;
   esac
 done
 real=$(PATH="${PATH//"$shims":/}"; command -v __CMD__)
