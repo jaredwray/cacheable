@@ -96,6 +96,10 @@ for arg in "$@"; do
         esac
       done
       ;;
+    # This long option takes the next token. The scan then continues.
+    --check-hash-based-pycs)
+      prev="-X"
+      ;;
     -*)
       prev=""
       ;;
