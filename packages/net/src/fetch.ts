@@ -97,6 +97,20 @@ export type FetchOptions = Omit<RequestInit, "cache"> & {
 	httpCachePolicy?: boolean;
 };
 
+// CachePolicy reads header names in lowercase. The cache is shared.
+// Build a lowercase record before each CachePolicy call.
+// A capital Authorization name, a Headers object, and an array of pairs
+// must all show the credential.
+function normalizeRequestHeaders(
+	headers: RequestInit["headers"],
+): Record<string, string> {
+	if (!headers) {
+		return {};
+	}
+
+	return Object.fromEntries(new Headers(headers).entries());
+}
+
 /**
  * Fetch data from a URL with optional request options.
  *
@@ -237,12 +251,14 @@ export async function fetch(
 		cachedType = cachedResponse.type;
 	}
 
-	// Prepare the request for http-cache-semantics
-	const requestHeaders = fetchOptions.headers || {};
+	// Prepare the request for http-cache-semantics.
+	// Use the lowercase record on the origin request too.
+	// A spread of a Headers object or an array drops Authorization.
+	const requestHeaders = normalizeRequestHeaders(fetchOptions.headers);
 	const request = {
 		url,
 		method,
-		headers: requestHeaders as Record<string, string>,
+		headers: requestHeaders,
 	};
 
 	// Check if we have a valid cached response
@@ -270,7 +286,7 @@ export async function fetch(
 	const response = await runtimeFetch(url, {
 		...fetchOptions,
 		headers: {
-			...fetchOptions.headers,
+			...requestHeaders,
 			...revalidationHeaders,
 		},
 	});

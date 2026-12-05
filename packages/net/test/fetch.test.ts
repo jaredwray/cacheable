@@ -1393,4 +1393,111 @@ describe("Fetch", () => {
 			expect(await response.text()).toBe('{"cached":true}');
 		});
 	});
+
+	// A shared cache must not store a response to an Authorization request
+	// when Cache-Control has max-age and no public directive.
+	// CachePolicy reads the lowercase name authorization.
+	// These header shapes must not hide that name.
+	describe("Authorization and the shared cache (local server)", () => {
+		const hits = new Map<string, number>();
+		let baseUrl = "";
+		let server: http.Server;
+
+		beforeAll(async () => {
+			server = http.createServer((req, res) => {
+				const path = req.url ?? "/";
+				hits.set(path, (hits.get(path) ?? 0) + 1);
+				const authorized = req.headers.authorization !== undefined;
+				res.writeHead(200, {
+					"content-type": "text/plain",
+					"cache-control": "max-age=60",
+				});
+				res.end(authorized ? "secret" : "public");
+			});
+			await new Promise<void>((resolve) => server.listen(0, resolve));
+			const { port } = server.address() as AddressInfo;
+			baseUrl = `http://127.0.0.1:${port}`;
+		});
+
+		afterAll(async () => {
+			await new Promise<void>((resolve, reject) => {
+				server.close((error) => (error ? reject(error) : resolve()));
+			});
+		});
+
+		async function expectAuthorizedResponseIsNotStored(
+			path: string,
+			headers: NonNullable<FetchOptions["headers"]>,
+		): Promise<void> {
+			const cache = new Cacheable();
+			const url = `${baseUrl}${path}`;
+			const before = hits.get(path) ?? 0;
+			const authed = await fetch(url, {
+				method: "GET",
+				cache,
+				httpCachePolicy: true,
+				headers,
+			});
+			expect(authed.status).toBe(200);
+			expect(await authed.text()).toBe("secret");
+			expect(await cache.get(`GET:${url}`)).toBeUndefined();
+			expect(await cache.get(`GET:${url}:policy`)).toBeUndefined();
+
+			const anon = await fetch(url, {
+				method: "GET",
+				cache,
+				httpCachePolicy: true,
+			});
+			expect(anon.status).toBe(200);
+			expect(await anon.text()).toBe("public");
+			expect(hits.get(path)).toBe(before + 2);
+		}
+
+		test("does not store a max-age response for a capital Authorization header", async () => {
+			await expectAuthorizedResponseIsNotStored("/plain-auth", {
+				Authorization: "Bearer secret-token",
+			});
+		});
+
+		test("does not store a max-age response for a Headers Authorization value", async () => {
+			await expectAuthorizedResponseIsNotStored(
+				"/headers-auth",
+				new Headers({ Authorization: "Bearer secret-token" }),
+			);
+		});
+
+		test("does not store a max-age response for a lowercase authorization header", async () => {
+			await expectAuthorizedResponseIsNotStored("/lower-auth", {
+				authorization: "Bearer secret-token",
+			});
+		});
+
+		test("does not store a max-age response for an array Authorization value", async () => {
+			await expectAuthorizedResponseIsNotStored("/array-auth", [
+				["Authorization", "Bearer secret-token"],
+			]);
+		});
+
+		test("stores a max-age response when the request has no Authorization", async () => {
+			const cache = new Cacheable();
+			const path = "/open";
+			const url = `${baseUrl}${path}`;
+			const before = hits.get(path) ?? 0;
+			const first = await fetch(url, {
+				method: "GET",
+				cache,
+				httpCachePolicy: true,
+			});
+			expect(await first.text()).toBe("public");
+			expect(await cache.get(`GET:${url}`)).toBeDefined();
+
+			const second = await fetch(url, {
+				method: "GET",
+				cache,
+				httpCachePolicy: true,
+			});
+			expect(await second.text()).toBe("public");
+			expect(hits.get(path)).toBe(before + 1);
+		});
+	});
 });
