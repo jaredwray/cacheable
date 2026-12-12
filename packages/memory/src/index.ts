@@ -502,6 +502,7 @@ export class CacheableMemory extends Hookified {
 	 * @param {number|string|SetOptions} [ttl] - Time to Live - If you set a number it is miliseconds, if you set a string it is a human-readable.
 	 * If you want to set expire directly you can do that by setting the expire property in the SetOptions.
 	 * If you set undefined, it will use the default time-to-live. If both are undefined then it will not have a time-to-live.
+	 * If you set 0, the value will not have a time-to-live.
 	 * @returns {void}
 	 */
 	public set(
@@ -533,7 +534,8 @@ export class CacheableMemory extends Hookified {
 						expires = finalTtl;
 					}
 				}
-			} else {
+			} else if (effectiveTtl !== 0) {
+				// A ttl of 0 disables the ttl, the same as `{ ttl: 0 }`.
 				const finalTtl = shorthandToTime(effectiveTtl ?? this._ttl);
 
 				/* v8 ignore next -- @preserve */

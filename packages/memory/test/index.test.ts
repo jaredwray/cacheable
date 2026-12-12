@@ -662,6 +662,14 @@ describe("Cacheable Memory ttl parsing", () => {
 		cache.set("key", "value", "1h");
 		expect(cache.getRaw("key")?.expires).toBeGreaterThan(datePlus45);
 	});
+
+	test("send in 0 on set to disable the ttl", async () => {
+		const cache = new CacheableMemory({ ttl: 0 });
+		cache.set("key", "value", 0);
+		await sleep(20);
+		expect(cache.get("key")).toBe("value");
+		expect(cache.getRaw("key")?.expires).toBeUndefined();
+	});
 });
 
 describe("cacheable wrap", async () => {
