@@ -204,6 +204,21 @@ describe("flat-cache load from persisted cache", () => {
 		firstCache.destroy(true);
 	});
 
+	test("should keep an item with a ttl of 0 after a reload with a default ttl", async () => {
+		const cacheDir = ".cachefoo457";
+		const cacheId = "cache4";
+		const firstCache = new FlatCache({ cacheDir, cacheId, ttl: 100 });
+		firstCache.setKey("foo", "bar", 0);
+		firstCache.setKey("bar", "baz");
+		firstCache.save();
+		const secondCache = new FlatCache({ cacheDir, ttl: 100 });
+		secondCache.load(cacheId);
+		await sleep(150);
+		expect(secondCache.getKey("foo")).toBe("bar");
+		expect(secondCache.getKey("bar")).toBeUndefined();
+		firstCache.destroy(true);
+	});
+
 	test("should load the cache from the file with expiration", async () => {
 		const cacheDir = ".cachefoo456";
 		const cacheId = "cache4";

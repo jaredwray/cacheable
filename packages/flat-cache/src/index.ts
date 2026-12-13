@@ -193,7 +193,8 @@ export class FlatCache extends Hookified {
 							/* v8 ignore next -- @preserve */
 							this._cache.set(item.key, item.value, { expire: item.timestamp });
 						} else {
-							this._cache.set(item.key, item.value);
+							// No expires: the item had no ttl when it was saved, so do not apply the default ttl
+							this._cache.set(item.key, item.value, 0);
 						}
 					}
 				}
