@@ -114,6 +114,22 @@ describe("NodeCache", () => {
 		expect(Object.hasOwn(result, "__proto__")).toBe(true);
 	});
 
+	test("should not let later changes to the set object reach the cache when useClones is true", () => {
+		const cache = new NodeCache({ checkperiod: 0, useClones: true });
+		const original = { nested: { count: 1 } };
+		cache.set("key", original);
+		original.nested.count = 2;
+		expect(cache.get<typeof original>("key")).toEqual({ nested: { count: 1 } });
+	});
+
+	test("should keep the set object by reference when useClones is false", () => {
+		const cache = new NodeCache({ checkperiod: 0, useClones: false });
+		const original = { count: 1 };
+		cache.set("key", original);
+		original.count = 2;
+		expect(cache.get<typeof original>("key")).toBe(original);
+	});
+
 	test("should take a key", () => {
 		const key = faker.string.uuid();
 		const val = faker.lorem.word();

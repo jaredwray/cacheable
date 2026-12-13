@@ -180,7 +180,7 @@ export class NodeCache<T> extends Hookified {
 
 		this.store.set(keyValue, {
 			key: keyValue,
-			value,
+			value: this.options.useClones ? (this.clone(value) as T) : value,
 			ttl: expirationTimestamp,
 		});
 
