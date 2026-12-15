@@ -726,6 +726,16 @@ describe("NodeCacheStore - useClones", () => {
 		expect(result).toEqual({ name: originalName });
 	});
 
+	test("should keep the cached value isolated from the caller after setTtl when useClones is true", async () => {
+		const store = new NodeCacheStore<{ count: number }>({ useClones: true });
+		const value = { count: 1 };
+		await store.set("k1", value);
+		value.count = 99;
+
+		expect(await store.setTtl("k1", 5000)).toBe(true);
+		expect(await store.get("k1")).toEqual({ count: 1 });
+	});
+
 	test("should handle null/undefined/primitives in clone", async () => {
 		const store = new NodeCacheStore({ useClones: true });
 		const key1 = faker.string.uuid();

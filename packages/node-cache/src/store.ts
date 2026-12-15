@@ -127,7 +127,7 @@ export class NodeCacheStore<T> extends Hookified {
 	): Promise<boolean> {
 		const keyValue = key.toString();
 		const finalTtl = this.resolveTtl(ttl);
-		const valueToStore = this._useClones ? this.clone(value) : value;
+		const valueToStore: T = this._useClones ? this.clone(value) : value;
 
 		const isOverwrite = this._values.has(keyValue);
 		this._keys.add(keyValue);
@@ -138,13 +138,13 @@ export class NodeCacheStore<T> extends Hookified {
 			this._stats.decreaseCount();
 		}
 
-		await this._keyv.set(keyValue, valueToStore as T, finalTtl);
-		this._values.set(keyValue, value);
+		await this._keyv.set(keyValue, valueToStore, finalTtl);
+		this._values.set(keyValue, valueToStore);
 
 		this.trackExpiration(keyValue, finalTtl);
 
 		this._stats.incrementKSize(keyValue);
-		this._stats.incrementVSize(value);
+		this._stats.incrementVSize(valueToStore);
 		this._stats.incrementCount();
 
 		const expirationTimestamp = this._ttls.get(keyValue) ?? 0;
