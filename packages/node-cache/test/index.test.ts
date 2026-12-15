@@ -133,6 +133,18 @@ describe("NodeCache", () => {
 		expect(cache.get(key)).toBe(undefined);
 	});
 
+	test("should clone the value given to set() when useClones is true", () => {
+		const cache = new NodeCache({ checkperiod: 0 });
+		const sharedCache = new NodeCache({ checkperiod: 0, useClones: false });
+		const key = faker.string.uuid();
+		const value = { name: "before" };
+		cache.set(key, value);
+		sharedCache.set(key, value);
+		value.name = "after";
+		expect(cache.get(key)).toEqual({ name: "before" });
+		expect(sharedCache.get(key)).toEqual({ name: "after" });
+	});
+
 	test("should take a key and be undefined", () => {
 		expect(cache.take(faker.string.uuid())).toBe(undefined);
 	});
