@@ -540,6 +540,8 @@ cache.on('flush_stats', () => {
 | `flush` | — | Emitted when `flushAll()` is called |
 | `flush_stats` | — | Emitted when `flushStats()` is called |
 
+When `useClones` is `true`, the `del` and `expired` events supply a clone of the value that you gave to `set()`. A clone does not keep the class prototype. Set `useClones` to `false` if a listener must use the original object.
+
 ### Properties
 
 * `ttl`: `number | string | undefined` - The standard ttl for every generated cache element. `undefined` = unlimited
