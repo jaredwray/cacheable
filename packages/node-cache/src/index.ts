@@ -178,9 +178,10 @@ export class NodeCache<T> extends Hookified {
 			}
 		}
 
+		// With useClones, store a copy so that later changes to the caller's object do not change the cached value.
 		this.store.set(keyValue, {
 			key: keyValue,
-			value,
+			value: this.options.useClones ? this.clone(value) : value,
 			ttl: expirationTimestamp,
 		});
 
