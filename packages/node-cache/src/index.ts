@@ -178,9 +178,13 @@ export class NodeCache<T> extends Hookified {
 			}
 		}
 
+		const valueToStore = this.options.useClones
+			? (this.clone(value) as T)
+			: value;
+
 		this.store.set(keyValue, {
 			key: keyValue,
-			value,
+			value: valueToStore,
 			ttl: expirationTimestamp,
 		});
 
@@ -194,7 +198,7 @@ export class NodeCache<T> extends Hookified {
 
 		// Add the bytes to the stats
 		this._stats.incrementKSize(keyValue);
-		this._stats.incrementVSize(value);
+		this._stats.incrementVSize(valueToStore);
 		this._stats.setCount(this.store.size);
 		return true;
 	}

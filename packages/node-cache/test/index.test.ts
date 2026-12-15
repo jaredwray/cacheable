@@ -662,6 +662,47 @@ describe("NodeCache", () => {
 		expect(cache.get(key)).toBe(null);
 	});
 
+	test("should clone values on set() and mset() when useClones is true", () => {
+		const cache = new NodeCache<Record<string, unknown>>({ checkperiod: 0 });
+		const obj = { nested: { count: 1 }, list: [1, 2] };
+		const items = [{ key: "m1", value: { tag: "initial" } }];
+
+		cache.set("k1", obj);
+		cache.mset(items);
+
+		obj.nested.count = 99;
+		obj.list.push(3);
+		items[0].value.tag = "mutated";
+
+		expect(cache.get("k1")).toEqual({ nested: { count: 1 }, list: [1, 2] });
+		expect(cache.get("m1")).toEqual({ tag: "initial" });
+	});
+
+	test("should not clone values on set() when useClones is false", () => {
+		const cache = new NodeCache<{ count: number }>({
+			checkperiod: 0,
+			useClones: false,
+		});
+		const obj = { count: 1 };
+
+		cache.set("k1", obj);
+		obj.count = 42;
+
+		expect(cache.get("k1")).toBe(obj);
+		expect(cache.get("k1")?.count).toBe(42);
+	});
+
+	test("should handle undefined and primitives on set() with useClones enabled", () => {
+		const cache = new NodeCache<unknown>({ checkperiod: 0, useClones: true });
+		cache.set("undef", undefined);
+		cache.set("num", 123);
+		cache.set("str", "abc");
+
+		expect(cache.get("undef")).toBeUndefined();
+		expect(cache.get("num")).toBe(123);
+		expect(cache.get("str")).toBe("abc");
+	});
+
 	test("should propagate class-level generic type through mget and take", () => {
 		type MyType = { name: string; age: number };
 		const cache = new NodeCache<MyType>({ checkperiod: 0 });
