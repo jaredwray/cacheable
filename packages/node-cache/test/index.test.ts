@@ -662,6 +662,61 @@ describe("NodeCache", () => {
 		expect(cache.get(key)).toBe(null);
 	});
 
+	test("should clone values on set() and mset() when useClones is true", () => {
+		const cache = new NodeCache<Record<string, unknown>>({ checkperiod: 0 });
+		const obj = { nested: { count: 1 }, list: [1, 2] };
+		const items = [{ key: "m1", value: { tag: "initial" } }];
+
+		cache.set("k1", obj);
+		cache.mset(items);
+
+		obj.nested.count = 99;
+		obj.list.push(3);
+		items[0].value.tag = "mutated";
+
+		expect(cache.get("k1")).toEqual({ nested: { count: 1 }, list: [1, 2] });
+		expect(cache.get("m1")).toEqual({ tag: "initial" });
+	});
+
+	test("should not clone values on set() when useClones is false", () => {
+		const cache = new NodeCache<{ count: number }>({
+			checkperiod: 0,
+			useClones: false,
+		});
+		const obj = { count: 1 };
+
+		cache.set("k1", obj);
+		obj.count = 42;
+
+		expect(cache.get("k1")).toBe(obj);
+		expect(cache.get("k1")?.count).toBe(42);
+	});
+
+	test("should throw DataCloneError on non-cloneable value and keep existing entry", () => {
+		const cache = new NodeCache<unknown>({ checkperiod: 0, useClones: true });
+		cache.set("k1", { nested: { ok: true } });
+
+		let thrown: unknown;
+		try {
+			cache.set("k1", { fn: () => {} });
+		} catch (error) {
+			thrown = error;
+		}
+
+		expect(thrown).toBeInstanceOf(Error);
+		expect((thrown as Error).name).toBe("DataCloneError");
+		expect(cache.get("k1")).toEqual({ nested: { ok: true } });
+		expect(cache.getStats().keys).toBe(1);
+
+		const uncloned = new NodeCache<{ fn: () => void }>({
+			checkperiod: 0,
+			useClones: false,
+		});
+		const live = { fn: () => {} };
+		expect(uncloned.set("live", live)).toBe(true);
+		expect(uncloned.get("live")).toBe(live);
+	});
+
 	test("should propagate class-level generic type through mget and take", () => {
 		type MyType = { name: string; age: number };
 		const cache = new NodeCache<MyType>({ checkperiod: 0 });

@@ -112,6 +112,9 @@ export class NodeCache<T> extends Hookified {
 	/**
 	 * Sets a key value pair. It is possible to define a ttl (in seconds). Returns true on success.
 	 *
+	 * When `useClones` is `true`, this method clones `value` with `structuredClone()`.
+	 * Set `useClones: false` for functions, promises, symbols, `WeakMap` instances, or live objects.
+	 *
 	 * TTL behavior:
 	 * - `ttl > 0`: cache expires after the given number of seconds
 	 * - `ttl === 0`: cache indefinitely (overrides stdTTL)
@@ -123,7 +126,7 @@ export class NodeCache<T> extends Hookified {
 	 * @param {T} value
 	 * @param {number | string} [ttl] - TTL in seconds. 0 = unlimited, negative = expires immediately, string = shorthand format
 	 * @returns {boolean} true on success
-	 * @throws {Error} If the `key` or `ttl` is of an invalid type.
+	 * @throws {Error} If `key` or `ttl` has an invalid type, the cache exceeds `maxKeys`, or `structuredClone()` rejects `value`.
 	 */
 	public set(key: string | number, value: T, ttl?: number | string): boolean {
 		// Check on key type
@@ -178,9 +181,13 @@ export class NodeCache<T> extends Hookified {
 			}
 		}
 
+		const valueToStore = this.options.useClones
+			? (this.clone(value) as T)
+			: value;
+
 		this.store.set(keyValue, {
 			key: keyValue,
-			value,
+			value: valueToStore,
 			ttl: expirationTimestamp,
 		});
 
@@ -194,13 +201,14 @@ export class NodeCache<T> extends Hookified {
 
 		// Add the bytes to the stats
 		this._stats.incrementKSize(keyValue);
-		this._stats.incrementVSize(value);
+		this._stats.incrementVSize(valueToStore);
 		this._stats.setCount(this.store.size);
 		return true;
 	}
 
 	/**
 	 * Sets multiple key val pairs. It is possible to define a ttl (seconds). Returns true on success.
+	 * This method sets items in sequence and is not atomic: if an item fails, earlier items stay in the cache.
 	 *
 	 * Each item follows the same TTL behavior as `set()`:
 	 * - Positive TTL: expires after the given seconds
@@ -210,7 +218,7 @@ export class NodeCache<T> extends Hookified {
 	 *
 	 * @param {PartialNodeCacheItem<T>[]} data an array of key value pairs with optional ttl
 	 * @returns {boolean} true on success
-	 * @throws {Error} If `data` is not an array, or if any item has an invalid key or ttl type.
+	 * @throws {Error} If `data` is not an array, or if an item has an invalid type, exceeds `maxKeys`, or fails `structuredClone()`.
 	 */
 	public mset(data: Array<PartialNodeCacheItem<T>>): boolean {
 		// Check on keys type
