@@ -128,7 +128,7 @@ In version 6 we attempted to keep as much as the functionality as possible which
 
 
 # FlatCache Options (FlatCacheOptions)
-- `ttl?` - The time to live for the cache in milliseconds. Default is `0` which means no expiration
+- `ttl?` - The time to live for the cache in milliseconds. Default is `0` which means no expiration. The `load()` and `loadFile()` functions also apply this `ttl` to a saved item that has no expiration time. They do not apply it to an item that you set with a `ttl` of `0`
 - `lruSize?` - The number of items to keep in the cache. Default is `0` which means no limit
 - `useClone?` - If `true` it will clone the data before returning it. Default is `false`
 - `expirationInterval?` - The interval to check for expired items in the cache. Default is `0` which means no expiration
@@ -154,7 +154,7 @@ In version 6 we attempted to keep as much as the functionality as possible which
 - `items()` - Gets all the items in the cache
 - `keys()` - Gets all the keys in the cache
 - `setKey(key: string, value: any, ttl?: string | number)` - (legacy) Sets the key/value pair in the cache
-- `set(key: string, value: any, ttl?: string | number)` - Sets the key/value pair in the cache
+- `set(key: string, value: any, ttl?: string | number)` - Sets the key/value pair in the cache. A `ttl` of `0` disables the expiration of the item, also after you load the cache from disk
 - `getKey<T>(key: string)` - Gets the value for the key or the default value
 - `get<T>(key: string)` - Gets the value for the key or the default value
 - `removeKey(key: string)` - Removes the key from the cache
