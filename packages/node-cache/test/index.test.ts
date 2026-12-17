@@ -692,15 +692,29 @@ describe("NodeCache", () => {
 		expect(cache.get("k1")?.count).toBe(42);
 	});
 
-	test("should handle undefined and primitives on set() with useClones enabled", () => {
+	test("should throw DataCloneError on non-cloneable value and keep existing entry", () => {
 		const cache = new NodeCache<unknown>({ checkperiod: 0, useClones: true });
-		cache.set("undef", undefined);
-		cache.set("num", 123);
-		cache.set("str", "abc");
+		cache.set("k1", { nested: { ok: true } });
 
-		expect(cache.get("undef")).toBeUndefined();
-		expect(cache.get("num")).toBe(123);
-		expect(cache.get("str")).toBe("abc");
+		let thrown: unknown;
+		try {
+			cache.set("k1", { fn: () => {} });
+		} catch (error) {
+			thrown = error;
+		}
+
+		expect(thrown).toBeInstanceOf(Error);
+		expect((thrown as Error).name).toBe("DataCloneError");
+		expect(cache.get("k1")).toEqual({ nested: { ok: true } });
+		expect(cache.getStats().keys).toBe(1);
+
+		const uncloned = new NodeCache<{ fn: () => void }>({
+			checkperiod: 0,
+			useClones: false,
+		});
+		const live = { fn: () => {} };
+		expect(uncloned.set("live", live)).toBe(true);
+		expect(uncloned.get("live")).toBe(live);
 	});
 
 	test("should propagate class-level generic type through mget and take", () => {

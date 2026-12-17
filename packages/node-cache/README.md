@@ -127,6 +127,8 @@ cache.on('expired', (key, value) => {
 
 Set a key value pair with an optional ttl (in seconds). Will return true on success. If the ttl is not set it will default to 0 (no ttl).
 
+When `useClones` is `true`, `set()` clones `value` with `structuredClone()`. If `structuredClone()` rejects `value`, `set()` throws a `DataCloneError`. Set `useClones: false` when you cache functions, promises, symbols, `WeakMap` instances, or live objects.
+
 ```javascript
 cache.set('foo', 'bar', 10); // true
 ```
@@ -134,6 +136,8 @@ cache.set('foo', 'bar', 10); // true
 ## `mset(data: Array<PartialNodeCacheItem>): boolean`
 
 Set multiple key value pairs at once. This will take an array of objects with the key, value, and optional ttl.
+
+`mset()` sets items in sequence and is not atomic. If one item throws an error, earlier items stay in the cache.
 
 ```javascript
 cache.mset([{key: 'foo', value: 'bar', ttl: 10}, {key: 'bar', value: 'baz'}]); // true
@@ -275,6 +279,8 @@ Listen to events. Here are the events that you can listen to:
 * `flush` - when the cache is flushed
 * `flush_stats` - when the stats are flushed
 * `del` - when a key is deleted and it will pass in the `key` and `value`.
+
+When `useClones` is `true`, `del` and `expired` listeners receive a clone from the store, not the input object. Because `structuredClone()` removes class prototypes, set `useClones: false` when listeners need live methods or resources.
 
 ```javascript
 cache.on('set', (key, value) => {
