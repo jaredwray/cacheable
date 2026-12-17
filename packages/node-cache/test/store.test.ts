@@ -736,6 +736,29 @@ describe("NodeCacheStore - useClones", () => {
 		expect(await store.get("k1")).toEqual({ count: 1 });
 	});
 
+	test("should supply the stored clone to del and expired listeners when useClones is true", async () => {
+		const store = new NodeCacheStore<{ count: number }>({ useClones: true });
+		const deleted: unknown[] = [];
+		const expired: unknown[] = [];
+		store.on("del", (key, value) => {
+			deleted.push([key, value]);
+		});
+		store.on("expired", (key, value) => {
+			expired.push([key, value]);
+		});
+		const value = { count: 1 };
+		await store.set("k1", value);
+		await store.set("k2", value, 20);
+		value.count = 99;
+
+		await store.del("k1");
+		await sleep(50);
+		expect(await store.has("k2")).toBe(false);
+
+		expect(deleted).toEqual([["k1", { count: 1 }]]);
+		expect(expired).toEqual([["k2", { count: 1 }]]);
+	});
+
 	test("should handle null/undefined/primitives in clone", async () => {
 		const store = new NodeCacheStore({ useClones: true });
 		const key1 = faker.string.uuid();

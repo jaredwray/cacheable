@@ -717,6 +717,26 @@ describe("NodeCache", () => {
 		expect(uncloned.get("live")).toBe(live);
 	});
 
+	test("should supply the stored clone to del and expired listeners when useClones is true", () => {
+		const cache = new NodeCache<{ count: number }>({ checkperiod: 0 });
+		const onDel = vi.fn();
+		const onExpired = vi.fn();
+		cache.on("del", onDel);
+		cache.on("expired", onExpired);
+		const value = { count: 1 };
+
+		cache.set("k1", value);
+		value.count = 99;
+		cache.del("k1");
+		expect(onDel).toHaveBeenCalledWith("k1", { count: 1 });
+
+		value.count = 1;
+		cache.set("k2", value, -1);
+		value.count = 99;
+		expect(cache.has("k2")).toBe(false);
+		expect(onExpired).toHaveBeenCalledWith("k2", { count: 1 });
+	});
+
 	test("should propagate class-level generic type through mget and take", () => {
 		type MyType = { name: string; age: number };
 		const cache = new NodeCache<MyType>({ checkperiod: 0 });
