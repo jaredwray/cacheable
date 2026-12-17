@@ -546,7 +546,12 @@ cache.on('flush_stats', () => {
 | `flush` | — | Emitted when `flushAll()` is called |
 | `flush_stats` | — | Emitted when `flushStats()` is called |
 
-When `useClones` is `true`, the `del` and `expired` events supply a clone of the value that you gave to `set()`. A clone does not keep the class prototype. Set `useClones` to `false` if a listener must use the original object.
+The value that a listener receives depends on the operation:
+
+* `del()`, `mdel()`, and expiration supply the value that the store keeps in memory. When `useClones` is `true`, this value is a clone, and a clone does not keep the class prototype. When `useClones` is `false`, this value is the original object.
+* `take()` supplies the value that Keyv returns. Do not expect the original object, for any value of `useClones`.
+
+Do not change the value in an `expired` listener. When `deleteOnExpire` is `false`, the store keeps that value, and `setTtl()` can write the change to the cache.
 
 ### Properties
 
