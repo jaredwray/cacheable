@@ -9,6 +9,7 @@ import {
 	HashAlgorithm,
 	hashToNumberSync,
 	Stats,
+	shorthandToMilliseconds,
 	shorthandToTime,
 	type WrapFunctionOptions,
 	wrapSync,
@@ -528,17 +529,13 @@ export class CacheableMemory extends Hookified {
 				}
 
 				if (effectiveTtl.ttl) {
-					const finalTtl = shorthandToTime(effectiveTtl.ttl);
-					/* v8 ignore next -- @preserve */
+					const finalTtl = this.ttlToExpires(effectiveTtl.ttl);
 					if (finalTtl !== undefined) {
 						expires = finalTtl;
 					}
 				}
-			} else if (effectiveTtl !== 0) {
-				// A ttl of 0 disables the ttl, the same as `{ ttl: 0 }`.
-				const finalTtl = shorthandToTime(effectiveTtl ?? this._ttl);
-
-				/* v8 ignore next -- @preserve */
+			} else {
+				const finalTtl = this.ttlToExpires(effectiveTtl ?? this._ttl);
 				if (finalTtl !== undefined) {
 					expires = finalTtl;
 				}
@@ -972,6 +969,16 @@ export class CacheableMemory extends Hookified {
 		}
 
 		return result;
+	}
+
+	/**
+	 * Converts a ttl to an expiration time. A ttl of `0`, or a string such as `"0s"`, disables the ttl.
+	 * @param {number|string|undefined} ttl - The ttl to convert
+	 * @returns {number|undefined} - The expiration time, or undefined if the ttl is disabled
+	 */
+	private ttlToExpires(ttl: number | string | undefined): number | undefined {
+		const milliseconds = shorthandToMilliseconds(ttl);
+		return milliseconds === 0 ? undefined : shorthandToTime(milliseconds);
 	}
 
 	private setTtl(ttl: number | string | undefined): void {

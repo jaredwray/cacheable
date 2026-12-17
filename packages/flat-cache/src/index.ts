@@ -1,6 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
-import { CacheableMemory } from "cacheable";
+import { CacheableMemory, shorthandToMilliseconds } from "cacheable";
 import { parse, stringify } from "flatted";
 import { Hookified } from "hookified";
 
@@ -37,6 +37,8 @@ export class FlatCache extends Hookified {
 	private _changesSinceLastSave = false;
 	private readonly _parse = parse;
 	private readonly _stringify = stringify;
+	// The items that the user set with a ttl of 0. save() writes them with `expires: 0`.
+	private readonly _noTtlItems = new WeakSet<object>();
 	constructor(options?: FlatCacheOptions) {
 		super({ throwOnEmptyListeners: false });
 		if (options) {
@@ -189,12 +191,14 @@ export class FlatCache extends Hookified {
 					if (item && typeof item === "object" && "key" in item) {
 						if (item.expires) {
 							this._cache.set(item.key, item.value, { expire: item.expires });
+						} else if (item.expires === 0) {
+							// The item was set with a ttl of 0, so do not apply the default ttl
+							this.set(item.key, item.value, 0);
 						} else if (item.timestamp) {
 							/* v8 ignore next -- @preserve */
 							this._cache.set(item.key, item.value, { expire: item.timestamp });
 						} else {
-							// No expires: the item had no ttl when it was saved, so do not apply the default ttl
-							this._cache.set(item.key, item.value, 0);
+							this._cache.set(item.key, item.value);
 						}
 					}
 				}
@@ -245,9 +249,13 @@ export class FlatCache extends Hookified {
 			readStream.on("end", () => {
 				const items = this._parse(streamData);
 				for (const key of Object.keys(items)) {
-					this._cache.set(items[key].key as string, items[key].value, {
-						expire: items[key].expires as number,
-					});
+					if (items[key].expires === 0) {
+						this.set(items[key].key as string, items[key].value, 0);
+					} else {
+						this._cache.set(items[key].key as string, items[key].value, {
+							expire: items[key].expires as number,
+						});
+					}
 				}
 
 				this._changesSinceLastSave = true;
@@ -339,11 +347,19 @@ export class FlatCache extends Hookified {
 	 * @method set
 	 * @param key {string} the key to set
 	 * @param value {object} the value of the key. Could be any object that can be serialized with JSON.stringify
-	 * @param [ttl] {number} the time to live in milliseconds
+	 * @param [ttl] {number} the time to live in milliseconds. If you set 0, the item has no time to live, also after a reload
 	 */
 	// biome-ignore lint/suspicious/noExplicitAny: type format
 	public set(key: string, value: any, ttl?: number | string) {
 		this._cache.set(key, value, ttl);
+		if (shorthandToMilliseconds(ttl) === 0) {
+			const item = this._cache.getRaw(key);
+			// A hook or a maxTtl on the memory cache can give the item an expiration time
+			if (item && !item.expires) {
+				this._noTtlItems.add(item);
+			}
+		}
+
 		this._changesSinceLastSave = true;
 	}
 
@@ -414,7 +430,9 @@ export class FlatCache extends Hookified {
 			/* v8 ignore next -- @preserve */
 			if (this._changesSinceLastSave || force) {
 				const filePath = this.cacheFilePath;
-				const items = [...this._cache.items];
+				const items = [...this._cache.items].map((item) =>
+					this._noTtlItems.has(item) ? { ...item, expires: 0 } : item,
+				);
 				const data = this._stringify(items);
 
 				// Ensure the directory exists

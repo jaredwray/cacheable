@@ -663,13 +663,16 @@ describe("Cacheable Memory ttl parsing", () => {
 		expect(cache.getRaw("key")?.expires).toBeGreaterThan(datePlus45);
 	});
 
-	test("send in 0 on set to disable the ttl", async () => {
-		const cache = new CacheableMemory({ ttl: 0 });
-		cache.set("key", "value", 0);
-		await sleep(20);
-		expect(cache.get("key")).toBe("value");
-		expect(cache.getRaw("key")?.expires).toBeUndefined();
-	});
+	test.each([0, "0", "0s", { ttl: "0s" }])(
+		"send in %j on set to disable the default ttl",
+		async (ttl) => {
+			const cache = new CacheableMemory({ ttl: 10 });
+			cache.set("key", "value", ttl);
+			await sleep(30);
+			expect(cache.get("key")).toBe("value");
+			expect(cache.getRaw("key")?.expires).toBeUndefined();
+		},
+	);
 });
 
 describe("cacheable wrap", async () => {

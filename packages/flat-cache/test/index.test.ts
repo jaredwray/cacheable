@@ -204,18 +204,71 @@ describe("flat-cache load from persisted cache", () => {
 		firstCache.destroy(true);
 	});
 
-	test("should keep an item with a ttl of 0 after a reload with a default ttl", async () => {
+	test("should keep an item with a ttl of 0 after each reload with a default ttl", async () => {
 		const cacheDir = ".cachefoo457";
 		const cacheId = "cache4";
-		const firstCache = new FlatCache({ cacheDir, cacheId, ttl: 100 });
+		const firstCache = new FlatCache({ cacheDir, cacheId });
 		firstCache.setKey("foo", "bar", 0);
-		firstCache.setKey("bar", "baz");
 		firstCache.save();
-		const secondCache = new FlatCache({ cacheDir, ttl: 100 });
-		secondCache.load(cacheId);
-		await sleep(150);
+		const secondCache = new FlatCache({ cacheDir, cacheId, ttl: 50 });
+		secondCache.load();
+		secondCache.save();
+		const thirdCache = new FlatCache({ cacheDir, cacheId, ttl: 50 });
+		thirdCache.load();
+		await sleep(100);
 		expect(secondCache.getKey("foo")).toBe("bar");
-		expect(secondCache.getKey("bar")).toBeUndefined();
+		expect(thirdCache.getKey("foo")).toBe("bar");
+		firstCache.destroy(true);
+	});
+
+	test("should apply the default ttl on load to an item that was set with no ttl", async () => {
+		const cacheDir = ".cachefoo458";
+		const cacheId = "cache4";
+		const firstCache = new FlatCache({ cacheDir, cacheId });
+		firstCache.setKey("foo", "bar");
+		firstCache.save();
+		const secondCache = new FlatCache({ cacheDir, cacheId, ttl: 50 });
+		secondCache.load();
+		expect(secondCache.getKey("foo")).toBe("bar");
+		await sleep(100);
+		expect(secondCache.getKey("foo")).toBeUndefined();
+		firstCache.destroy(true);
+	});
+
+	test("should save the expiration time when a maxTtl limits a ttl of 0", () => {
+		const cacheDir = ".cachefoo459";
+		const cacheId = "cache4";
+		const firstCache = new FlatCache({ cacheDir, cacheId });
+		firstCache.cache.maxTtl = 5000;
+		firstCache.setKey("foo", "bar", 0);
+		firstCache.save();
+		const secondCache = new FlatCache({ cacheDir, cacheId });
+		secondCache.load();
+		expect(secondCache.items[0].expires).toBe(firstCache.items[0].expires);
+		expect(secondCache.items[0].expires).toBeGreaterThan(Date.now());
+		firstCache.destroy(true);
+	});
+
+	test("should keep an item with a ttl of 0 after a file stream load and a save", async () => {
+		const cacheDir = ".cachefoo460";
+		const cacheId = "cache4";
+		const firstCache = new FlatCache({ cacheDir, cacheId });
+		firstCache.setKey("foo", "bar", 0);
+		firstCache.save();
+		const secondCache = new FlatCache({ cacheDir, cacheId, ttl: 50 });
+		await new Promise<void>((resolve, reject) => {
+			secondCache.loadFileStream(
+				firstCache.cacheFilePath,
+				() => {},
+				resolve,
+				reject,
+			);
+		});
+		secondCache.save();
+		const thirdCache = new FlatCache({ cacheDir, cacheId, ttl: 50 });
+		thirdCache.load();
+		await sleep(100);
+		expect(thirdCache.getKey("foo")).toBe("bar");
 		firstCache.destroy(true);
 	});
 
