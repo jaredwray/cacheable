@@ -424,6 +424,20 @@ test("should return post", async () =>
 		"POST:http://mockhttp.org/post",
 	));
 
+test("adds the SHA-256 digest of the request body to the cache key", async () => {
+	// MD5 is not available when Node.js operates in FIPS mode.
+	const sha256OfHello =
+		"2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824";
+	const actualKey = await testCacheKeyReturn({
+		...parseWithWhatwg(`${s.url}/cache`),
+		method: "POST",
+		body: "hello",
+	});
+	expect(actualKey).toBe(
+		`cacheable-request:POST:${s.url}/cache:${sha256OfHello}`,
+	);
+});
+
 test("request options path query is passed through", async () => {
 	const cacheableRequest = new CacheableRequest(request);
 	const cacheableRequestHelper = promisify(cacheableRequest.request());

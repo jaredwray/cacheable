@@ -100,7 +100,7 @@ class CacheableRequest {
 					// close before the cache key could be generated.
 					options.cache = false;
 				} else {
-					key += `:${crypto.createHash("md5").update(options.body).digest("hex")}`;
+					key += `:${crypto.createHash("sha256").update(options.body).digest("hex")}`;
 				}
 			}
 
