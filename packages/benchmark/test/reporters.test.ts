@@ -176,6 +176,30 @@ get
 `);
 	});
 
+	test("the summary option shows only the summary, the behavior, and the failures", () => {
+		const text = formatConsole(result, { summary: true });
+
+		expect(text).not.toContain("ops/sec");
+		expect(
+			text,
+		).toContain(`Parameters: keys 10,000 · value string (100 characters) · time 500 ms
+
+Summary — Operations for each second. The mark * shows the best result of a column.
+  library      get (hit)   delete
+  fast 1.2.3      31.3M*    500K*
+  slow             2.00M        —
+  a|b             failed   failed
+
+Behavior — `);
+		expect(text).toContain("Failures\n  get (hit) › a|b: cannot connect");
+	});
+
+	test("the summary option shows the summary table for one scenario", () => {
+		expect(formatConsole(single, { summary: true })).toContain(
+			"Summary — Operations for each second. The mark * shows the best result of a column.\n  library         get\n  fast 1.2.3   1.50K*\n",
+		);
+	});
+
 	test("puts an empty line between the reports of two results", () => {
 		const text = formatConsole([single, single]);
 
@@ -239,6 +263,16 @@ The results of the tests that the benchmark does not time.
 - delete › a|b: cannot connect
 - Behavior › a|b: cannot connect
 `);
+	});
+
+	test("the summary option shows only the summary and the behavior tables", () => {
+		const text = formatMarkdown(result, { summary: true });
+
+		expect(text.match(/^### .+$/gm)).toEqual([
+			"### Summary",
+			"### Behavior",
+			"### Failures",
+		]);
 	});
 
 	test("keeps a column at a minimum width of three characters", () => {
@@ -316,6 +350,19 @@ describe("report", () => {
 
 		expect(written).toEqual([formatConsole(single)]);
 		expect(log).not.toHaveBeenCalled();
+	});
+
+	test("console() and markdown() accept the summary option", async () => {
+		const written: string[] = [];
+		report.console(result, {
+			summary: true,
+			write: (text) => written.push(text),
+		});
+
+		expect(written).toEqual([formatConsole(result, { summary: true })]);
+		expect(await report.markdown(result, { summary: true })).toBe(
+			formatMarkdown(result, { summary: true }),
+		);
 	});
 
 	test("markdown() returns the text and writes the file in a new directory", async () => {

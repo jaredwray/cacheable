@@ -180,9 +180,9 @@ describe("runSuite results", () => {
 			fast,
 		);
 
-		// The first cache is for the adapter probe. It has no limit.
+		// The first cache is for the adapter probe. A cache library can need the limit.
 		expect(calls(limited.ops, "create").map((op) => op.options)).toEqual([
-			{},
+			{ maxSize: 7 },
 			{ maxSize: 7 },
 		]);
 	});
@@ -560,12 +560,12 @@ describe("runSuite failures", () => {
 		);
 	});
 
-	test("fails an adapter when create() throws for the size limit of the suite", async () => {
+	test("runs an adapter that cannot make a cache without the size limit of the suite", async () => {
 		const adapter: CacheAdapter = {
-			name: "no limit",
+			name: "limit only",
 			create: ({ maxSize }) => {
-				if (maxSize !== undefined) {
-					throw new Error("maxSize is not supported");
+				if (maxSize === undefined) {
+					throw new Error("maxSize is mandatory");
 				}
 
 				return new Map();
@@ -582,10 +582,25 @@ describe("runSuite failures", () => {
 			fast,
 		);
 
-		expect(result.scenarios[0].measurements[0]).toMatchObject({
-			status: "failed",
-			reason: "maxSize is not supported",
-		});
+		expect(result.scenarios[0].measurements[0].status).toBe("ok");
+	});
+
+	test("fails an adapter when create() throws after the adapter probe", async () => {
+		let created = 0;
+		await expectFailure(
+			{
+				name: "broken",
+				create: () => {
+					if (++created > 1) {
+						throw new Error("too many connections");
+					}
+
+					return new Map();
+				},
+			},
+			getScenario,
+			"too many connections",
+		);
 	});
 
 	/** Make an adapter that throws after a number of calls of one method. */

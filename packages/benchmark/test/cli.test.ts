@@ -83,6 +83,21 @@ describe("cacheable-benchmark", () => {
 		expect(stderr).toBe("");
 	});
 
+	test("prints only the summary for --summary", async () => {
+		const { code, stdout } = await run([
+			"standard",
+			"--adapters",
+			"adapters.ts",
+			"--summary",
+			"--quiet",
+			...small,
+		]);
+
+		expect(code).toBe(0);
+		expect(stdout).toContain("\nSummary — ");
+		expect(stdout).not.toContain("ops/sec");
+	});
+
 	test("writes the JSON report to a file and prints the path", async () => {
 		const directory = mkdtempSync(path.join(os.tmpdir(), "benchmark-cli-"));
 		directories.push(directory);

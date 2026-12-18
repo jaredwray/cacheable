@@ -101,6 +101,7 @@ These rules apply:
 - If the cache does not have an optional method, the benchmark skips the scenarios that need it. The report shows `—` for a skipped scenario.
 - The methods can return a value or a promise. The benchmark finds this automatically. It does not use `await` for a synchronous cache.
 - `create` receives `{ maxSize }`. The LRU suite sets `maxSize` to the maximum number of items. The standard suite sets it to `undefined`, and the cache must not evict items.
+- Before the measurement, the benchmark makes one cache and makes sure that `get` returns the value that `set` stored.
 - If the adapter throws an error, the report shows `failed` for that library and the cause. The other libraries continue.
 
 `mapAdapter` is an adapter for the JavaScript `Map`. `referenceLruAdapter` is an adapter for a simple and exact LRU cache. Use them as a baseline.
@@ -169,6 +170,12 @@ await report.json(result, { file: "./results.json" }); // Return JSON and write 
 ```
 
 `formatConsole`, `formatMarkdown`, and `formatJson` return the text and do not print or write it.
+
+The console and Markdown reports accept the option `summary: true`. The report then shows only the summary table and the behavior table. Use it for a short report, for example in a README file:
+
+```ts
+await report.markdown([standard, lru], { summary: true, file: "./results.md" });
+```
 
 This is a part of a console report:
 
@@ -252,6 +259,7 @@ The first argument is `standard`, `lru`, or `all`. The default is `all`.
 | `--only <names>` | Run only these adapters. Separate the names with commas. |
 | `--format <format>` | The report format: `console` (default), `markdown`, or `json`. |
 | `--out <file>` | Write the report to this file. |
+| `--summary` | Show only the summary table and the behavior table. |
 | `--time <ms>` | The measurement time for each scenario and library. |
 | `--keys <count>` | The number of keys of the standard suite. |
 | `--max-size <count>` | The maximum number of items of the LRU suite. |

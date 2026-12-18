@@ -1,5 +1,10 @@
 import type { SuiteResult } from "../types.js";
-import { buildReport, type ReportTable, toArray } from "./format.js";
+import {
+	buildReport,
+	type FormatOptions,
+	type ReportTable,
+	toArray,
+} from "./format.js";
 
 function renderTable(table: ReportTable): string[] {
 	const widths = table.headers.map((header, column) =>
@@ -24,11 +29,15 @@ function renderTable(table: ReportTable): string[] {
 /**
  * Format suite results as plain text for a terminal.
  * @param results One result or an array of results.
+ * @param options The format options.
  */
-export function formatConsole(results: SuiteResult | SuiteResult[]): string {
+export function formatConsole(
+	results: SuiteResult | SuiteResult[],
+	options: FormatOptions = {},
+): string {
 	const blocks: string[] = [];
 	for (const result of toArray(results)) {
-		const document = buildReport(result);
+		const document = buildReport(result, options);
 		const lines = [document.title, ...document.details];
 		for (const table of document.tables) {
 			lines.push("", ...renderTable(table));

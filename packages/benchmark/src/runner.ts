@@ -440,7 +440,7 @@ export async function runSuite(
 	const entries: AdapterEntry[] = [];
 	for (const adapter of selectedAdapters) {
 		try {
-			const async = await probeAdapter(adapter);
+			const async = await probeAdapter(adapter, { maxSize: suite.maxSize });
 			entries.push({ adapter, info: describeAdapter(adapter, cwd, async) });
 		} catch (error) {
 			entries.push({

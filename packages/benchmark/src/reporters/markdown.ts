@@ -1,5 +1,10 @@
 import type { SuiteResult } from "../types.js";
-import { buildReport, type ReportTable, toArray } from "./format.js";
+import {
+	buildReport,
+	type FormatOptions,
+	type ReportTable,
+	toArray,
+} from "./format.js";
 
 function escapeCell(cell: string): string {
 	return cell.replaceAll("|", "\\|");
@@ -40,11 +45,15 @@ function renderTable(table: ReportTable): string[] {
 /**
  * Format suite results as Markdown, for example for a README file.
  * @param results One result or an array of results.
+ * @param options The format options.
  */
-export function formatMarkdown(results: SuiteResult | SuiteResult[]): string {
+export function formatMarkdown(
+	results: SuiteResult | SuiteResult[],
+	options: FormatOptions = {},
+): string {
 	const blocks: string[] = [];
 	for (const result of toArray(results)) {
-		const document = buildReport(result);
+		const document = buildReport(result, options);
 		const lines = [
 			`## ${document.title}`,
 			"",

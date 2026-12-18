@@ -187,20 +187,37 @@ function checksTable(checks: NonNullable<SuiteResult["checks"]>): ReportTable {
 }
 
 /**
+ * The options of the console and Markdown formats.
+ */
+export type FormatOptions = {
+	/**
+	 * Set to `true` to show only the summary table and the behavior table.
+	 * The report then has no table for each scenario. Default: `false`.
+	 */
+	summary?: boolean;
+};
+
+/**
  * Make the content of a report from a suite result.
  * @param result The result of `runSuite`.
+ * @param options The format options.
  */
-export function buildReport(result: SuiteResult): ReportDocument {
+export function buildReport(
+	result: SuiteResult,
+	options: FormatOptions = {},
+): ReportDocument {
 	const { environment } = result;
 	const parameters = Object.entries(result.parameters)
 		.map(([name, value]) => `${name} ${formatParameter(value)}`)
 		.join(" · ");
 
 	// A scenario that all libraries skipped has no table. The summary shows it.
-	const tables = result.scenarios
-		.map((scenario) => scenarioTable(scenario))
-		.filter((table) => table.rows.length > 0);
-	if (result.scenarios.length > 1) {
+	const tables = options.summary
+		? []
+		: result.scenarios
+				.map((scenario) => scenarioTable(scenario))
+				.filter((table) => table.rows.length > 0);
+	if (options.summary || result.scenarios.length > 1) {
 		tables.push(summaryTable(result));
 	}
 

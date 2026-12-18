@@ -18,6 +18,7 @@ Options:
   --only <names>      Run only these adapters. Separate the names with commas.
   --format <format>   The report format: console (default), markdown, or json.
   --out <file>        Write the report to this file.
+  --summary           Show only the summary table and the behavior table.
   --time <ms>         The measurement time for each scenario and library.
   --keys <count>      The number of keys of the standard suite.
   --max-size <count>  The maximum number of items of the LRU suite.
@@ -103,6 +104,7 @@ export async function main(
 				keys: { type: "string" },
 				"max-size": { type: "string" },
 				seed: { type: "string" },
+				summary: { type: "boolean", default: false },
 				quiet: { type: "boolean", default: false },
 				help: { type: "boolean", default: false },
 			},
@@ -163,7 +165,7 @@ export async function main(
 			);
 		}
 
-		const text = format(results);
+		const text = format(results, { summary: values.summary });
 		if (values.out) {
 			const file = path.resolve(io.cwd, values.out);
 			await saveReport(text, file);

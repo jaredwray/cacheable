@@ -1,8 +1,10 @@
 export { defineAdapter, mapAdapter } from "./adapter.js";
 export { formatConsole } from "./reporters/console.js";
+export type { FormatOptions } from "./reporters/format.js";
 export type {
 	ConsoleReportOptions,
 	FileReportOptions,
+	MarkdownReportOptions,
 } from "./reporters/index.js";
 export { formatJson, report } from "./reporters/index.js";
 export { formatMarkdown } from "./reporters/markdown.js";

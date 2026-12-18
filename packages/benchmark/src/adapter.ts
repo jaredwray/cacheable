@@ -3,6 +3,7 @@ import path from "node:path";
 import type {
 	AdapterInfo,
 	CacheAdapter,
+	CacheCreateOptions,
 	CacheInstance,
 	Capability,
 } from "./types.js";
@@ -117,11 +118,15 @@ const PROBE_TTL = 60_000;
  * Make sure that a cache stores and returns a value, and find if it returns promises.
  * The function calls each timed method one time on a new cache.
  * @param adapter The adapter to examine.
+ * @param options The options for the new cache. They are the options that the suite uses.
  * @returns `true` when one or more methods returned a promise.
  * @throws When `get` does not return the value that `set` stored.
  */
-export async function probeAdapter(adapter: CacheAdapter): Promise<boolean> {
-	const cache = await adapter.create({});
+export async function probeAdapter(
+	adapter: CacheAdapter,
+	options: CacheCreateOptions,
+): Promise<boolean> {
+	const cache = await adapter.create(options);
 	try {
 		if (typeof cache?.get !== "function" || typeof cache.set !== "function") {
 			throw new TypeError(

@@ -2,9 +2,10 @@ import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import type { SuiteResult } from "../types.js";
 import { formatConsole } from "./console.js";
+import type { FormatOptions } from "./format.js";
 import { formatMarkdown } from "./markdown.js";
 
-export type ConsoleReportOptions = {
+export type ConsoleReportOptions = FormatOptions & {
 	/** A function that receives the report text. Default: `console.log`. */
 	write?: (text: string) => void;
 };
@@ -13,6 +14,8 @@ export type FileReportOptions = {
 	/** The path of the file to write. The reporter makes the parent directory. */
 	file?: string;
 };
+
+export type MarkdownReportOptions = FormatOptions & FileReportOptions;
 
 /**
  * Format suite results as JSON. The JSON has the full result data.
@@ -52,7 +55,7 @@ export const report = {
 		results: SuiteResult | SuiteResult[],
 		options: ConsoleReportOptions = {},
 	): string {
-		const text = formatConsole(results);
+		const text = formatConsole(results, options);
 		const write = options.write ?? ((output: string) => console.log(output));
 		write(text);
 		return text;
@@ -64,9 +67,9 @@ export const report = {
 	 */
 	async markdown(
 		results: SuiteResult | SuiteResult[],
-		options: FileReportOptions = {},
+		options: MarkdownReportOptions = {},
 	): Promise<string> {
-		return save(formatMarkdown(results), options.file);
+		return save(formatMarkdown(results, options), options.file);
 	},
 
 	/**
