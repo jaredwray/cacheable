@@ -30,8 +30,8 @@ describe("get", () => {
 	});
 
 	it("error", async () => {
-		await cache.set(data.key, data.value);
-		keyv.get = () => {
+		await cache.set(data.key, data.value, ttl);
+		keyv.getRaw = () => {
 			throw new Error("get error");
 		};
 
@@ -39,7 +39,7 @@ describe("get", () => {
 	});
 	it("error on non-blocking enabled", async () => {
 		const secondKeyv = new Keyv();
-		keyv.get = () => {
+		keyv.getRaw = () => {
 			throw new Error("get error");
 		};
 
@@ -47,7 +47,9 @@ describe("get", () => {
 			stores: [keyv, secondKeyv],
 			nonBlocking: true,
 		});
-		await cache.set(data.key, data.value);
+		await Promise.all(
+			cache.stores.map(async (store) => store.set(data.key, data.value, ttl)),
+		);
 		await expect(cache.ttl(data.key)).resolves.toBeUndefined();
 	});
 	it("gets the expiration of a key", async () => {

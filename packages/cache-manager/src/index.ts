@@ -8,6 +8,16 @@ import {
 import { Keyv, type StoredDataRaw } from "keyv";
 import { type WrapScope, WrapWrites } from "./wrap-writes.js";
 
+// The user makes each store, so its Keyv version can be different from the version here.
+// Keyv 6 `get()` has no `raw` option. Keyv before 5.5.0 has no `getRaw()`.
+const getRaw = async <T>(
+	store: Keyv,
+	key: string,
+): Promise<StoredDataRaw<T>> =>
+	typeof store.getRaw === "function"
+		? store.getRaw<T>(key)
+		: store.get<T>(key, { raw: true });
+
 const _storeLabel = (i: number) => (i === 0 ? "primary" : `secondary:${i - 1}`);
 
 export type CreateCacheOptions = {
@@ -220,7 +230,7 @@ export const createCache = (options?: CreateCacheOptions): Cache => {
 		if (nonBlocking) {
 			try {
 				result = await Promise.race(
-					stores.map(async (store) => store.get(key, { raw: true })),
+					stores.map(async (store) => getRaw(store, key)),
 				);
 				if (result === undefined) {
 					return undefined;
@@ -231,7 +241,7 @@ export const createCache = (options?: CreateCacheOptions): Cache => {
 		} else {
 			for (const store of stores) {
 				try {
-					const cacheValue = await store.get(key, { raw: true });
+					const cacheValue = await getRaw(store, key);
 					if (cacheValue !== undefined) {
 						result = cacheValue;
 						eventEmitter.emit("ttl", { key, value: result });
@@ -389,7 +399,7 @@ export const createCache = (options?: CreateCacheOptions): Cache => {
 
 			for (; i < stores.length; i++) {
 				try {
-					const data = await stores[i].get<T>(key, { raw: true });
+					const data = await getRaw<T>(stores[i], key);
 					if (data !== undefined) {
 						value = data.value;
 						rawData = data;
