@@ -324,6 +324,7 @@ export class CacheableMemory extends Hookified {
 			{ length: this._storeHashSize },
 			() => new Map<string, CacheableStoreItem>(),
 		);
+		this._lru = new DoublyLinkedList<string>();
 
 		// Recreating the store clears all data, so the size stats no longer describe the cache.
 		if (this._stats.enabled) {
@@ -347,6 +348,16 @@ export class CacheableMemory extends Hookified {
 		| HashAlgorithm
 		| StoreHashAlgorithmFunction) {
 		this._storeHashAlgorithm = value;
+		this._store = Array.from(
+			{ length: this._storeHashSize },
+			() => new Map<string, CacheableStoreItem>(),
+		);
+		this._lru = new DoublyLinkedList<string>();
+
+		// Recreating the store clears all data, so the size stats no longer describe the cache.
+		if (this._stats.enabled) {
+			this._stats.resetStoreValues();
+		}
 	}
 
 	/**
