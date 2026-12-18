@@ -2,8 +2,11 @@
 //
 // Run `pnpm benchmark` to print the full report.
 // Run `pnpm benchmark --markdown` to print the summary tables for the README file.
+//
+// Node.js removes the types when it runs this file. Use Node.js 22.18 or a later version.
 import process from "node:process";
 import {
+	type CacheAdapter,
 	defineAdapter,
 	lruSuite,
 	mapAdapter,
@@ -13,7 +16,10 @@ import {
 	standardSuite,
 } from "@cacheable/benchmark";
 // This import gives the build of this package. Run `pnpm build` first.
-import { CacheableMemory } from "@cacheable/memory";
+import {
+	CacheableMemory,
+	type CacheableMemoryOptions,
+} from "@cacheable/memory";
 import { BentoCache, bentostore } from "bentocache";
 import { memoryDriver } from "bentocache/drivers/memory";
 import { createLRU } from "lru.min";
@@ -22,15 +28,19 @@ import QuickLRU from "quick-lru";
 import packageJson from "../package.json" with { type: "json" };
 
 // The number of items for a cache that must not evict items.
-// bentocache needs a limit. This limit is larger than the key set of the standard suite.
+// bentocache, quick-lru, and lru.min need a limit.
+// This limit is larger than the key set of the standard suite.
 const NO_LIMIT = 1_000_000;
 
 /**
  * Make an adapter for CacheableMemory.
- * @param {string} name The name that the report shows.
- * @param {object} options The CacheableMemory options.
+ * @param name The name that the report shows.
+ * @param options The CacheableMemory options.
  */
-const cacheableMemoryAdapter = (name, options = {}) =>
+const cacheableMemoryAdapter = (
+	name: string,
+	options: CacheableMemoryOptions = {},
+): CacheAdapter =>
 	defineAdapter({
 		name,
 		version: packageJson.version,
@@ -101,16 +111,18 @@ const bentoCache = defineAdapter({
 const quickLru = defineAdapter({
 	name: "quick-lru",
 	package: "quick-lru",
-	create: ({ maxSize }) => new QuickLRU({ maxSize }),
+	create: ({ maxSize }) =>
+		new QuickLRU<string, unknown>({ maxSize: maxSize ?? NO_LIMIT }),
 });
 
 const lruMin = defineAdapter({
 	name: "lru.min",
 	package: "lru.min",
-	create: ({ maxSize }) => createLRU({ max: maxSize }),
+	create: ({ maxSize }) =>
+		createLRU<string, unknown>({ max: maxSize ?? NO_LIMIT }),
 });
 
-const onProgress = (message) => process.stderr.write(`${message}\n`);
+const onProgress = (message: string) => process.stderr.write(`${message}\n`);
 
 const standard = await runSuite(
 	standardSuite(),
@@ -132,7 +144,9 @@ const lru = await runSuite(
 );
 
 if (process.argv.includes("--markdown")) {
-	process.stdout.write(await report.markdown([standard, lru], { summary: true }));
+	process.stdout.write(
+		await report.markdown([standard, lru], { summary: true }),
+	);
 } else {
 	report.console([standard, lru]);
 }
