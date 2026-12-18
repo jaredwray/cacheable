@@ -212,44 +212,13 @@ importers:
         version: 4.149.0(@types/node@24.19.0)
 
   packages/benchmark:
-    dependencies:
-      '@faker-js/faker':
-        specifier: ^10.6.0
-        version: 10.6.0
-      '@monstermann/tinybench-pretty-printer':
-        specifier: ^0.3.0
-        version: 0.3.0(tinybench@6.2.0)
-      tinybench:
-        specifier: ^6.2.0
-        version: 6.2.0
     devDependencies:
-      '@cacheable/memory':
-        specifier: workspace:^
-        version: link:../memory
-      '@cacheable/node-cache':
-        specifier: workspace:^
-        version: link:../node-cache
-      bentocache:
-        specifier: ^1.6.1
-        version: 1.6.1
-      cache-manager:
-        specifier: workspace:^
-        version: link:../cache-manager
-      cacheable:
-        specifier: workspace:^
-        version: link:../cacheable
-      lru.min:
-        specifier: ^1.1.5
-        version: 1.1.5
-      node-cache:
-        specifier: ^5.1.2
-        version: 5.1.2
-      quick-lru:
-        specifier: ^7.3.0
-        version: 7.3.0
-      tsx:
-        specifier: ^4.23.15
-        version: 4.23.15
+      tsdown:
+        specifier: ^0.23.0
+        version: 0.23.0(@arethetypeswrong/core@0.18.5)(publint@0.3.24)(tsx@4.23.15)(typescript@7.0.2)
+      typescript:
+        specifier: ^7.0.2
+        version: 7.0.2
 
   packages/cache-manager:
     dependencies:
@@ -415,6 +384,21 @@ importers:
         specifier: ^5.6.0
         version: 5.6.0
     devDependencies:
+      '@cacheable/benchmark':
+        specifier: workspace:^
+        version: link:../benchmark
+      bentocache:
+        specifier: ^1.6.1
+        version: 1.6.1
+      lru.min:
+        specifier: ^1.1.5
+        version: 1.1.5
+      node-cache:
+        specifier: ^5.1.2
+        version: 5.1.2
+      quick-lru:
+        specifier: ^7.3.0
+        version: 7.3.0
       tsdown:
         specifier: ^0.23.0
         version: 0.23.0(@arethetypeswrong/core@0.18.5)(publint@0.3.24)(tsx@4.23.15)(typescript@7.0.2)
@@ -620,8 +604,8 @@ packages:
     cpu: [x64]
     os: [win32]
 
-  '@boringnode/bus@0.9.0':
-    resolution: {integrity: sha512-X7lGyI6x1ObulCmH+0vyJ3/T6RyTBlp1hunRXjsenlkafJMIvneAx8B2V7OGLgZAxdsAbKaySjqZRj6GlX84Qw==}
+  '@boringnode/bus@0.9.2':
+    resolution: {integrity: sha512-HOnaLlXLvpB0jKGMjvqYQAdfxX1jjD4dDidr6jeZX+SBFGQXAgVgbD+hu+rynbAuKqPbow0z/DLdxXfqQM0yyw==}
     engines: {node: '>=20.6'}
     peerDependencies:
       ioredis: ^5.0.0
@@ -1227,18 +1211,8 @@ packages:
     resolution: {integrity: sha512-9I2Zn6+NJLfaGoz9jN3lpwDgAYvfGeNYdbAIjJOqzs4Tpc+VU3Jqq4IofSUBKajiDS8k9fZIg18/z13mpk1bsA==}
     engines: {node: '>=8'}
 
-  '@monstermann/tables@0.0.0':
-    resolution: {integrity: sha512-mpM86yGT6EPHIyB0c4uIdKQ9mPupfNotn0UHWbj1EVeYpJP/hC9k0p6KoLf9ZZ/r3gHu9PRq61tr3K8Yeg/Rng==}
-    deprecated: No longer maintained.
-
-  '@monstermann/tinybench-pretty-printer@0.3.0':
-    resolution: {integrity: sha512-tuBUvFBQvBg8s9cktbt7xgdAD1UYbWPq9dGrkcs/2DFJxnSi6pGiagPKDX021KeGOPJSF5AfW4rZMJWSc8m18Q==}
-    deprecated: No longer maintained.
-    peerDependencies:
-      tinybench: ^6.0.0
-
-  '@noble/hashes@2.2.0':
-    resolution: {integrity: sha512-IYqDGiTXab6FniAgnSdZwgWbomxpy9FtYvLKs7wCUs2a8RkITG+DFGO1DM9cr+E3/RgADRpFjrKVaJ1z6sjtEg==}
+  '@noble/hashes@2.5.0':
+    resolution: {integrity: sha512-SJV8dKyHXdSX3YveupF9LGoP5fzCZVsB0uC9m30zc0b3/K6yElQq4VKAaCnw06yr2/sznoE7FrBBFRVtiUi7nA==}
     engines: {node: '>= 20.19.0'}
 
   '@opentelemetry/api@1.9.0':
@@ -1280,12 +1254,14 @@ packages:
     resolution: {integrity: sha512-FOrOq52l7u8goR5yncX14+k+Ewi5djnrt1JwXeS/FvnwAPOiveFhiczCDuvXdssAwamtrV2hp5Rw9v+n2T7hQg==}
     engines: {node: '>=20.6.0'}
 
-  '@poppinss/string@1.6.0':
-    resolution: {integrity: sha512-HfAf9VqTvo31BsruwgwEauQ316RNODdryk6QgYZo4qTV50s0h1H9HmIr+QjwwI3u4Sz7r4Q1dd1EVaLB7pWlaw==}
+  '@poppinss/string@1.7.4':
+    resolution: {integrity: sha512-uN4M+NThD3mMmwoyRTdNW7va8V9vl+T2Nn/3auPiazERLDDc4RmdjGtnBVXJPjgw+bGwYUTM+4+veLwceDhrBw==}
 
-  '@poppinss/utils@6.10.1':
-    resolution: {integrity: sha512-da+MMyeXhBaKtxQiWPfy7+056wk3lVIhioJnXHXkJ2/OHDaZfFcyKHNl1R06sdYO8lIRXcXdoZ6LO2ARmkAREA==}
-    engines: {node: '>=18.16.0'}
+  '@poppinss/types@1.2.1':
+    resolution: {integrity: sha512-qUYnzl0m9HJTWsXtr8Xo7CwDx6wcjrvo14bOVbIMIlKJCzKrm3LX55dRTDr1/x4PpSvKVgmxvC6Ly2YiqXKOvQ==}
+
+  '@poppinss/utils@7.2.0':
+    resolution: {integrity: sha512-UTuyQFcPcidOoQEltJE6ikkQGqTZIfMSddOMiPZuPCpr4CBt5IBC7fn7Hdhdc9Jxd1NVtxWMniyHaKRAi0y4IA==}
 
   '@publint/pack@0.1.7':
     resolution: {integrity: sha512-4EDEmvxWtgsCnnVeBvtFIFZtUhPPt1+bA9JrSwU4Sa//6oKtzCSlGGXYJr44OD9aGISymbieJ4mCKHUygUDU+g==}
@@ -1625,9 +1601,6 @@ packages:
 
   '@types/body-parser@1.19.6':
     resolution: {integrity: sha512-HLFeCYgz89uk22N5Qg3dvGvsv46B8GLvKKo1zKG4NybA8U2DiEO3w9lqGg29t/tfLRJpJ6iQxnVw4OnB7MoM9g==}
-
-  '@types/bytes@3.1.5':
-    resolution: {integrity: sha512-VgZkrJckypj85YxEsEavcMmmSOIzkUHqWmM4CCyia5dc54YwsXzJ5uT4fYxBQNEXx+oF1krlhgCbvfubXqZYsQ==}
 
   '@types/chai@5.2.3':
     resolution: {integrity: sha512-Mw558oeA9fFbv65/y4mHtXDs9bPnFMZAL/jxdPFUpOHHIXX91mcgEHbS5Lahr+pwZFR8A7GQleRWeI6cGFC2UA==}
@@ -2216,8 +2189,8 @@ packages:
     resolution: {integrity: sha512-8WB3Jcas3swSvjIeA2yvCJ+Miyz5l1ZmB6HFb9R1317dt9LCQoswg/BGrmAmkWVEszSrrg4RwmO46qIm2OEnSA==}
     engines: {node: '>=16'}
 
-  case-anything@3.1.2:
-    resolution: {integrity: sha512-wljhAjDDIv/hM2FzgJnYQg90AWmZMNtESCjTeLH680qTzdo0nErlCxOmgzgX4ZsZAtIvqHyD87ES8QyriXB+BQ==}
+  case-anything@3.1.7:
+    resolution: {integrity: sha512-52UPzAJDZgxaNsYK4kvmov1kVaAfPc+OU2j0OSUZWbdWMuJd7Axi94XWSfSuafMd7K9avhsEnU6W6rXJdAd+Ug==}
     engines: {node: '>=18'}
 
   ccount@2.0.1:
@@ -2277,10 +2250,6 @@ packages:
   cli-table3@0.6.5:
     resolution: {integrity: sha512-+W/5efTR7y5HRD7gACw9yQjqMVvEMLBHmboM/kPWam+H+Hmyrgjh6YncVKK122YZkXrLudzTuAukUw9FnMf7IQ==}
     engines: {node: 10.* || >= 12.*}
-
-  cli-truncate@4.0.0:
-    resolution: {integrity: sha512-nPdaFdQ0h/GEigbPClz11D0v/ZJEwxmeVZGeMo3Z5StPtUTkA9o1lD6QwoirYiSDzbcwn2XcjwmCp68W1IS4TA==}
-    engines: {node: '>=18'}
 
   cliui@7.0.4:
     resolution: {integrity: sha512-OcRE68cOsVMXp1Yvonl/fzkQOyjLSu/8bhPDfQt0e0/Eb283TKP20Fs2MqoPsr9SwA595rRCA+QMzYc9nBP+JQ==}
@@ -2450,6 +2419,7 @@ packages:
   dts-resolver@3.0.0:
     resolution: {integrity: sha512-1T1f+z+4tl9XD+m+0HBgWoL/nm0bOIffyWaUuUSBlFg/86IWvfx+wjNaO/ybU0AJzG9/Mi5hBUgGV6zCmWEN7Q==}
     engines: {node: ^22.18.0 || >=24.0.0}
+    deprecated: 'Deprecated: oxc-resolver now has a built-in .d.ts resolver. Use ResolverFactory#resolveDtsSync from oxc-resolver >= 11.25.0 instead. See https://github.com/sxzz/dts-resolver#migration'
     peerDependencies:
       oxc-resolver: '>=11.0.0'
     peerDependenciesMeta:
@@ -2857,10 +2827,6 @@ packages:
   is-fullwidth-code-point@3.0.0:
     resolution: {integrity: sha512-zymm5+u+sCsSWyD9qNaejV3DFvhCKclKdizYaJUuHA83RLjb7nSuGnddCHGv0hk+KY7BMAlsWeK4Ueg6EV6XQg==}
     engines: {node: '>=8'}
-
-  is-fullwidth-code-point@4.0.0:
-    resolution: {integrity: sha512-O4L094N2/dZ7xqVdrXhh9r1KODPJpFms8B5sGdJLPy664AgvXsreZUyCQQNItZRDlYug4xStLjNp/sz3HvBowQ==}
-    engines: {node: '>=12'}
 
   is-hexadecimal@2.0.1:
     resolution: {integrity: sha512-DgZQp241c8oO6cA1SbTEWiXeoxV42vlcJxgH+B3hi1AiqqKruZR3ZGF8In3fj4+/y/7rHvlOZLZtgJ/4ttYGZg==}
@@ -3328,8 +3294,8 @@ packages:
   once@1.4.0:
     resolution: {integrity: sha512-lNaJgI+2Q5URQBkccEKHTQOPaXdUxnZZElQTZY0MFUAuaEqe1E+Nyvgdz/aIyNi6Z9MzO5dv1H8n58/GELp3+w==}
 
-  p-timeout@7.0.1:
-    resolution: {integrity: sha512-AxTM2wDGORHGEkPCt8yqxOTMgpfbEHqF51f/5fJCmwFC3C/zNcGT63SymH2ttOAaiIws2zVg4+izQCjrakcwHg==}
+  p-timeout@7.0.2:
+    resolution: {integrity: sha512-prbX4Z3YszrFNgH+MW5Zoeq3baXrMtP/MQnFeET90UB/GtGcGDQ5Usg9OCy6ETjTTntOw1SL2z9fMPUppN3Guw==}
     engines: {node: '>=20'}
 
   package-json-from-dist@1.0.1:
@@ -3717,9 +3683,6 @@ packages:
   safer-buffer@2.1.2:
     resolution: {integrity: sha512-YZo3K82SD7Riyi0E1EQPojLz7kpepnSQI9IyPbHHg1XXXevb5dJI7tpyN2ADxGcQbHG7vcyRHk0cbwqcQriUtg==}
 
-  secure-json-parse@4.0.0:
-    resolution: {integrity: sha512-dxtLJO6sc35jWidmLxo7ij+Eg48PM/kleBsxpC8QJE0qJICe+KawkDQmvCMZUr9u7WKVHgMW6vy3fQ7zMiFZMA==}
-
   semver@7.8.5:
     resolution: {integrity: sha512-Y7/KDsb8LjooZpwaqGyulO6DQlksgCncchHGk+sZIY4SBvUocMBEFH5Ur1fI4dV+Jvl0w6cjvucaIi40puRioA==}
     engines: {node: '>=10'}
@@ -3776,12 +3739,8 @@ packages:
     resolution: {integrity: sha512-kUMbT1oBJCpgrnKoSr0o6wPtvRWT9W9UKvGLwfJYO2WuahZRHOpEyL1ckyMGgMWh0UdpmaoFqKKD29WTomNEGA==}
     engines: {node: '>=8'}
 
-  slice-ansi@5.0.0:
-    resolution: {integrity: sha512-FC+lgizVPfie0kkhqUScwRu1O/lF6NOgJmlCgK+/LYxDCTk8sGelYaHDhFcDN+Sn3Cv+3VSa4Byeo+IMCzpMgQ==}
-    engines: {node: '>=12'}
-
-  slugify@1.6.6:
-    resolution: {integrity: sha512-h+z7HKHYXj6wJU+AnS/+IH8Uh9fdcX1Lrhg1/VMdf9PwoBQXFcXiAdsy2tSK0P6gKwJLXp02r90ahUCqHk9rrw==}
+  slugify@1.6.9:
+    resolution: {integrity: sha512-vZ7rfeehZui7wQs438JXBckYLkIIdfHOXsaVEUMyS5fHo1483l1bMdo0EDSWYclY0yZKFOipDy4KHuKs6ssvdg==}
     engines: {node: '>=8.0.0'}
 
   sonic-boom@4.2.0:
@@ -3930,9 +3889,6 @@ packages:
 
   trough@2.2.0:
     resolution: {integrity: sha512-tmMpK00BjZiUyVyvrBK7knerNgmgvcV/KLVyuma/SC+TQN167GrMRciANTz09+k3zW8L8t60jWO1GpfkZdjTaw==}
-
-  truncatise@0.0.8:
-    resolution: {integrity: sha512-cXzueh9pzBCsLzhToB4X4gZCb3KYkrsAcBAX97JnazE74HOl3cpBJYEV7nabHeG/6/WXCU5Yujlde/WPBUwnsg==}
 
   ts-interface-checker@0.1.13:
     resolution: {integrity: sha512-Y/arvbn+rrz3JCKl9C4kVNfTfSm2/mEp5FSz5EsZSANGPSlQrpRI5M4PKF+mJnE52jOO90PnPSc3Ur3bTQw0gA==}
@@ -4420,10 +4376,10 @@ snapshots:
   '@biomejs/cli-win32-x64@2.5.14':
     optional: true
 
-  '@boringnode/bus@0.9.0':
+  '@boringnode/bus@0.9.2':
     dependencies:
       '@paralleldrive/cuid2': 3.3.0
-      '@poppinss/utils': 6.10.1
+      '@poppinss/utils': 7.2.0
       object-hash: 3.0.0
 
   '@braidai/lang@1.1.2': {}
@@ -4811,19 +4767,7 @@ snapshots:
 
   '@lukeed/ms@2.0.2': {}
 
-  '@monstermann/tables@0.0.0':
-    dependencies:
-      cli-truncate: 4.0.0
-      picocolors: 1.1.1
-      string-width: 7.2.0
-
-  '@monstermann/tinybench-pretty-printer@0.3.0(tinybench@6.2.0)':
-    dependencies:
-      '@monstermann/tables': 0.0.0
-      picocolors: 1.1.1
-      tinybench: 6.2.0
-
-  '@noble/hashes@2.2.0': {}
+  '@noble/hashes@2.5.0': {}
 
   '@opentelemetry/api@1.9.0':
     optional: true
@@ -4832,7 +4776,7 @@ snapshots:
 
   '@paralleldrive/cuid2@3.3.0':
     dependencies:
-      '@noble/hashes': 2.2.0
+      '@noble/hashes': 2.5.0
       bignumber.js: 9.3.1
       error-causes: 3.0.2
 
@@ -4864,25 +4808,22 @@ snapshots:
 
   '@poppinss/object-builder@1.1.0': {}
 
-  '@poppinss/string@1.6.0':
+  '@poppinss/string@1.7.4':
     dependencies:
-      '@lukeed/ms': 2.0.2
-      '@types/bytes': 3.1.5
       '@types/pluralize': 0.0.33
-      bytes: 3.1.2
-      case-anything: 3.1.2
+      case-anything: 3.1.7
       pluralize: 8.0.0
-      slugify: 1.6.6
-      truncatise: 0.0.8
+      slugify: 1.6.9
 
-  '@poppinss/utils@6.10.1':
+  '@poppinss/types@1.2.1': {}
+
+  '@poppinss/utils@7.2.0':
     dependencies:
       '@poppinss/exception': 1.2.3
       '@poppinss/object-builder': 1.1.0
-      '@poppinss/string': 1.6.0
+      '@poppinss/string': 1.7.4
+      '@poppinss/types': 1.2.1
       flattie: 1.1.1
-      safe-stable-stringify: 2.5.0
-      secure-json-parse: 4.0.0
 
   '@publint/pack@0.1.7':
     dependencies:
@@ -5089,8 +5030,6 @@ snapshots:
     dependencies:
       '@types/connect': 3.4.38
       '@types/node': 24.12.2
-
-  '@types/bytes@3.1.5': {}
 
   '@types/chai@5.2.3':
     dependencies:
@@ -5428,12 +5367,12 @@ snapshots:
 
   bentocache@1.6.1:
     dependencies:
-      '@boringnode/bus': 0.9.0
+      '@boringnode/bus': 0.9.2
       '@julr/utils': 1.9.0
       '@poppinss/exception': 1.2.3
       async-mutex: 0.5.0
-      lru-cache: 11.3.6
-      p-timeout: 7.0.1
+      lru-cache: 11.5.3
+      p-timeout: 7.0.2
 
   bignumber.js@9.3.1: {}
 
@@ -5528,7 +5467,7 @@ snapshots:
 
   camelcase@8.0.0: {}
 
-  case-anything@3.1.2: {}
+  case-anything@3.1.7: {}
 
   ccount@2.0.1: {}
 
@@ -5579,11 +5518,6 @@ snapshots:
       string-width: 4.2.3
     optionalDependencies:
       '@colors/colors': 1.5.0
-
-  cli-truncate@4.0.0:
-    dependencies:
-      slice-ansi: 5.0.0
-      string-width: 7.2.0
 
   cliui@7.0.4:
     dependencies:
@@ -6251,8 +6185,6 @@ snapshots:
       object-assign: 4.1.1
 
   is-fullwidth-code-point@3.0.0: {}
-
-  is-fullwidth-code-point@4.0.0: {}
 
   is-hexadecimal@2.0.1: {}
 
@@ -6974,7 +6906,7 @@ snapshots:
     dependencies:
       wrappy: 1.0.2
 
-  p-timeout@7.0.1: {}
+  p-timeout@7.0.2: {}
 
   package-json-from-dist@1.0.1: {}
 
@@ -7476,8 +7408,6 @@ snapshots:
 
   safer-buffer@2.1.2: {}
 
-  secure-json-parse@4.0.0: {}
-
   semver@7.8.5: {}
 
   send@1.2.0(supports-color@10.2.2):
@@ -7595,12 +7525,7 @@ snapshots:
     dependencies:
       unicode-emoji-modifier-base: 1.0.0
 
-  slice-ansi@5.0.0:
-    dependencies:
-      ansi-styles: 6.2.3
-      is-fullwidth-code-point: 4.0.0
-
-  slugify@1.6.6: {}
+  slugify@1.6.9: {}
 
   sonic-boom@4.2.0:
     dependencies:
@@ -7731,8 +7656,6 @@ snapshots:
   trim-lines@3.0.1: {}
 
   trough@2.2.0: {}
-
-  truncatise@0.0.8: {}
 
   ts-interface-checker@0.1.13: {}
 

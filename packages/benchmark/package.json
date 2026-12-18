@@ -1,16 +1,16 @@
 {
 	"name": "@cacheable/benchmark",
 	"version": "1.0.0",
-	"description": "Cacheable Benchmark Library",
+	"description": "A benchmark framework for any caching library, with standard and LRU performance suites",
 	"type": "module",
-	"main": "./dist/index.js",
-	"module": "./dist/index.js",
-	"types": "./dist/index.d.ts",
+	"main": "./dist/index.cjs",
+	"module": "./dist/index.mjs",
+	"types": "./dist/index.d.mts",
 	"exports": {
 		".": {
 			"import": {
-				"types": "./dist/index.d.ts",
-				"default": "./dist/index.js"
+				"types": "./dist/index.d.mts",
+				"default": "./dist/index.mjs"
 			},
 			"require": {
 				"types": "./dist/index.d.cts",
@@ -18,10 +18,13 @@
 			}
 		}
 	},
+	"bin": {
+		"cacheable-benchmark": "./dist/bin.mjs"
+	},
 	"repository": {
 		"type": "git",
 		"url": "git+https://github.com/jaredwray/cacheable.git",
-		"directory": "packages/node-cache"
+		"directory": "packages/benchmark"
 	},
 	"author": "Jared Wray <me@jaredwray.com>",
 	"license": "MIT",
@@ -30,40 +33,27 @@
 		"cache",
 		"caching",
 		"benchmark",
+		"lru",
+		"performance",
 		"node",
 		"nodejs",
 		"cacheable",
 		"cacheable-benchmark"
 	],
 	"scripts": {
-		"build": "echo 'no build needed'",
+		"build": "rimraf ./dist && tsdown src/index.ts --format cjs,esm --dts --clean && tsdown src/bin.ts --format esm --no-clean",
 		"prepublishOnly": "pnpm build",
 		"lint": "biome check --write --error-on-warnings",
-		"test": "pnpm lint && echo 'no tests needed'",
-		"test:ci": "biome check --error-on-warnings && echo 'no tests needed'",
-		"benchmark:memory": "tsx ./memory.ts && tsx ./memory-lru.ts",
-		"benchmark:cache": "tsx ./cache-get-set.ts",
-		"benchmark:nodecache": "tsx ./node-cache.ts",
+		"test": "pnpm lint && vitest run --coverage",
+		"test:ci": "biome check --error-on-warnings && vitest run --coverage",
 		"clean": "rimraf ./dist ./coverage ./node_modules"
 	},
-	"dependencies": {
-		"@faker-js/faker": "^10.6.0",
-		"@monstermann/tinybench-pretty-printer": "^0.3.0",
-		"tinybench": "^6.2.0"
+	"devDependencies": {
+		"tsdown": "^0.23.0",
+		"typescript": "^7.0.2"
 	},
 	"files": [
 		"dist",
-		"license"
-	],
-	"devDependencies": {
-		"@cacheable/memory": "workspace:^",
-		"@cacheable/node-cache": "workspace:^",
-		"bentocache": "^1.6.1",
-		"cache-manager": "workspace:^",
-		"cacheable": "workspace:^",
-		"lru.min": "^1.1.5",
-		"node-cache": "^5.1.2",
-		"quick-lru": "^7.3.0",
-		"tsx": "^4.23.15"
-	}
+		"LICENSE"
+	]
 }

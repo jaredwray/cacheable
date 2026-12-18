@@ -215,8 +215,8 @@ async function main() {
 	for (const pkgDir of pkgDirs.sort()) {
 		const pkg = JSON.parse(readFileSync(path.join(pkgDir, "package.json"), "utf8"));
 
-		// Skip non-published packages and internal tools that produce no build
-		// output (e.g. website is private, benchmark has a no-op build).
+		// Skip non-published packages and packages that produce no build
+		// output (e.g. website is private).
 		if (pkg.private === true || !existsSync(path.join(pkgDir, "dist"))) {
 			console.log(`\n${pkg.name}\n  - skipped (no published dist output)`);
 			continue;
