@@ -27,6 +27,20 @@
 
 # Latest Changes
 
+## Breaking Changes with v15.0.0
+[Keyv](https://keyv.org) is now version 6. These changes can have an effect on your application:
+
+* **Node.js**: Node.js 22.19 or later is necessary.
+* **Stores**: Use a Keyv 6 instance or a Keyv 6 storage adapter, for example `@keyv/redis` 6. A store that follows the Map API continues to operate. The constructor throws a `TypeError` for a Keyv 5 instance. It also throws a `TypeError` for a value that is not a store, for example a connection string.
+* **Stored entries**: Keyv 6 changed the layout of the stored keys. For example, a Map had the key `cacheable-request:GET:http://example.com`. The key is now `cacheable-request::GET:http://example.com`. Version 15 does not read these version 14 entries, and the cache fills again. If the store is persistent, delete the version 14 entries. They have no expiry by default.
+* **Values in a Map**: Keyv 6 changed the layout of the values in a `Map`. To read an entry, use `cacheableRequest.cache`. Do not read the `Map`.
+* **Cache errors**: When a read, a write, or a delete fails in the store, each request that uses the key at that time gets a `CacheError`. If the failure occurs before the request goes to the network, the request stops unless `automaticFailover` is `true`. With Keyv 5, a read failure gave no `error` event, and the request continued.
+* **Adapters that emit `error`**: Some storage adapters do not reject when an operation fails. They emit `error`. `@keyv/redis` does this by default. Each request in progress then gets a `CacheError`, and the request continues. To get the behavior of the item above, set `throwOnErrors: true` on the adapter.
+* **Entries that Keyv cannot decode**: A stored entry that Keyv cannot decode is a cache miss. The request goes to the network.
+* **Keyv `error` listener**: Keyv 6 throws the error when it emits `error` and no listener exists. A storage adapter can emit `error` at any time. `cacheable-request` adds a listener to the Keyv instance that it makes. If you pass a Keyv instance, add a listener to it: `keyv.on('error', handler)`.
+
+Refer to the [Keyv v5 to v6 migration guide](https://keyv.org/docs/migration/v5-to-v6/) for the changes in Keyv.
+
 ## Breaking Changes with v13.0.0
 [Keyv](https://keyv.org) has been updated to version 5. With this update, you can no longer pass in a connection string directly to the `CacheableRequest` constructor. Instead, you should pass in a Keyv or Keyv storage adapter instance.
 
@@ -130,14 +144,14 @@ For example, to use Redis as a cache backend, you just need to install the offic
 npm install @keyv/redis
 ```
 
-And then you can pass `CacheableRequest` your connection string:
+And then you can pass `CacheableRequest` an instance of the storage adapter:
 
 ```js
 import KeyvRedis from '@keyv/redis';
 import CacheableRequest from 'cacheable-request';
 
 const keyvRedis = new KeyvRedis('redis://localhost:6379');
-const cacheableRequest = new CacheableRequest(http.request, KeyvRedis).createCacheableRequest();
+const cacheableRequest = new CacheableRequest(http.request, keyvRedis).createCacheableRequest();
 ```
 
 [View all official Keyv storage adapters.](https://github.com/jaredwray/keyv#official-storage-adapters)
@@ -173,10 +187,10 @@ Request function to wrap with cache support. Should be [`http.request`](https://
 
 #### storageAdapter
 
-Type: `Keyv storage adapter`<br />
+Type: `Keyv` or `Keyv storage adapter`<br />
 Default: `new Map()`
 
-A [Keyv](https://github.com/jaredwray/keyv) storage adapter instance, or connection string if using with an official Keyv storage adapter.
+A [Keyv](https://github.com/jaredwray/keyv) instance or a Keyv storage adapter instance.
 
 ### Instance
 
