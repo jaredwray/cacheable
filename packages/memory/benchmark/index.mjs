@@ -1,0 +1,138 @@
+// The benchmark of @cacheable/memory. It uses @cacheable/benchmark.
+//
+// Run `pnpm benchmark` to print the full report.
+// Run `pnpm benchmark --markdown` to print the summary tables for the README file.
+import process from "node:process";
+import {
+	defineAdapter,
+	lruSuite,
+	mapAdapter,
+	referenceLruAdapter,
+	report,
+	runSuite,
+	standardSuite,
+} from "@cacheable/benchmark";
+// This import gives the build of this package. Run `pnpm build` first.
+import { CacheableMemory } from "@cacheable/memory";
+import { BentoCache, bentostore } from "bentocache";
+import { memoryDriver } from "bentocache/drivers/memory";
+import { createLRU } from "lru.min";
+import NodeCache from "node-cache";
+import QuickLRU from "quick-lru";
+import packageJson from "../package.json" with { type: "json" };
+
+// The number of items for a cache that must not evict items.
+// bentocache needs a limit. This limit is larger than the key set of the standard suite.
+const NO_LIMIT = 1_000_000;
+
+/**
+ * Make an adapter for CacheableMemory.
+ * @param {string} name The name that the report shows.
+ * @param {object} options The CacheableMemory options.
+ */
+const cacheableMemoryAdapter = (name, options = {}) =>
+	defineAdapter({
+		name,
+		version: packageJson.version,
+		create: ({ maxSize }) => {
+			const cache = new CacheableMemory({ ...options, lruSize: maxSize ?? 0 });
+			return {
+				get: (key) => cache.get(key),
+				set: (key, value) => cache.set(key, value),
+				setWithTtl: (key, value, ttlMs) => cache.set(key, value, ttlMs),
+				delete: (key) => cache.delete(key),
+				has: (key) => cache.has(key),
+				clear: () => cache.clear(),
+				close: () => cache.stopIntervalCheck(),
+			};
+		},
+	});
+
+// The default configuration divides the keys between 16 Map stores.
+const cacheableMemory = cacheableMemoryAdapter("@cacheable/memory");
+// One Map store. The cache then does not calculate a store hash for each key.
+const cacheableMemoryOneStore = cacheableMemoryAdapter(
+	"@cacheable/memory (storeHashSize: 1)",
+	{ storeHashSize: 1 },
+);
+
+const nodeCache = defineAdapter({
+	name: "node-cache",
+	package: "node-cache",
+	create: () => {
+		const cache = new NodeCache();
+		return {
+			get: (key) => cache.get(key),
+			set: (key, value) => cache.set(key, value),
+			// node-cache uses seconds.
+			setWithTtl: (key, value, ttlMs) => cache.set(key, value, ttlMs / 1000),
+			delete: (key) => cache.del(key),
+			has: (key) => cache.has(key),
+			clear: () => cache.flushAll(),
+			close: () => cache.close(),
+		};
+	},
+});
+
+const bentoCache = defineAdapter({
+	name: "bentocache",
+	package: "bentocache",
+	create: ({ maxSize }) => {
+		const cache = new BentoCache({
+			default: "memory",
+			stores: {
+				memory: bentostore().useL1Layer(
+					memoryDriver({ maxItems: maxSize ?? NO_LIMIT }),
+				),
+			},
+		});
+		return {
+			get: (key) => cache.get({ key }),
+			set: (key, value) => cache.set({ key, value }),
+			setWithTtl: (key, value, ttlMs) => cache.set({ key, value, ttl: ttlMs }),
+			delete: (key) => cache.delete({ key }),
+			has: (key) => cache.has({ key }),
+			clear: () => cache.clear(),
+			close: () => cache.disconnectAll(),
+		};
+	},
+});
+
+const quickLru = defineAdapter({
+	name: "quick-lru",
+	package: "quick-lru",
+	create: ({ maxSize }) => new QuickLRU({ maxSize }),
+});
+
+const lruMin = defineAdapter({
+	name: "lru.min",
+	package: "lru.min",
+	create: ({ maxSize }) => createLRU({ max: maxSize }),
+});
+
+const onProgress = (message) => process.stderr.write(`${message}\n`);
+
+const standard = await runSuite(
+	standardSuite(),
+	[cacheableMemory, cacheableMemoryOneStore, mapAdapter, nodeCache, bentoCache],
+	{ onProgress },
+);
+
+const lru = await runSuite(
+	lruSuite(),
+	[
+		cacheableMemory,
+		cacheableMemoryOneStore,
+		quickLru,
+		lruMin,
+		bentoCache,
+		referenceLruAdapter,
+	],
+	{ onProgress },
+);
+
+if (process.argv.includes("--markdown")) {
+	process.stdout.write(await report.markdown([standard, lru], { summary: true }));
+} else {
+	report.console([standard, lru]);
+}

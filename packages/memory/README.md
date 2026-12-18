@@ -208,25 +208,57 @@ NOTE: if you set the `lruSize` property to `0` after it was enabled it will disa
 
 ## CacheableMemory Performance
 
-Our goal with `cacheable` and `CacheableMemory` is to provide a high performance caching engine that is simple to use and has a robust API. We test it against other cacheing engines such that are less feature rich to make sure there is little difference. Here are some of the benchmarks we have run:
+We measure `CacheableMemory` and other cache libraries with [`@cacheable/benchmark`](https://github.com/jaredwray/cacheable/tree/main/packages/benchmark). The benchmark makes all keys and values before it starts the timer. Thus the results show only the time of the cache calls.
 
-*Memory Benchmark Results:*
-|                   name                   |  summary  |  ops/sec  |  time/op  |  margin  |  samples  |
-|------------------------------------------|:---------:|----------:|----------:|:--------:|----------:|
-|  Cacheable Memory (v1.10.0) - set / get  |    🥇     |     152K  |      7µs  |  ±0.94%  |     147K  |
-|  Map (v22) - set / get                   |   -1.1%   |     151K  |      7µs  |  ±0.69%  |     145K  |
-|  Node Cache - set / get                  |   -4.3%   |     146K  |      7µs  |  ±1.13%  |     142K  |
-|  bentocache (v1.4.0) - set / get         |   -20%    |     121K  |      8µs  |  ±0.40%  |     119K  |
+To make the tables again, run this command in `packages/memory`:
 
-*Memory LRU Benchmark Results:*
-|                   name                   |  summary  |  ops/sec  |  time/op  |  margin  |  samples  |
-|------------------------------------------|:---------:|----------:|----------:|:--------:|----------:|
-|  quick-lru (v7.0.1) - set / get          |    🥇     |     118K  |      9µs  |  ±0.85%  |     112K  |
-|  Map (v22) - set / get                   |  -0.56%   |     117K  |      9µs  |  ±1.35%  |     110K  |
-|  lru.min (v1.1.2) - set / get            |   -1.7%   |     116K  |      9µs  |  ±0.90%  |     110K  |
-|  Cacheable Memory (v1.10.0) - set / get  |   -3.3%   |     114K  |      9µs  |  ±1.16%  |     108K  |
+```bash
+pnpm benchmark --markdown
+```
 
-As you can see from the benchmarks `CacheableMemory` is on par with other caching engines such as `Map`, `Node Cache`, and `bentocache`. We have also tested it against other LRU caching engines such as `quick-lru` and `lru.min` and it performs well against them too.
+The command without `--markdown` prints the full report with a table for each scenario.
+
+The tables show the operations for each second. The mark `*` shows the best result of a column. The results are from Node v22.23.5 on linux x64 with an Intel(R) Xeon(R) Processor @ 2.10GHz (4 cores), on 2026-12-18. Compare only the results in one table, because a different computer gives different numbers.
+
+*Standard suite: 10,000 keys, string values of 100 characters*
+
+| library                                    | set (new) | set (overwrite) | get (hit) | get (miss) |    has | delete | set (ttl) | mixed 90/10 |
+| :----------------------------------------- | --------: | --------------: | --------: | ---------: | -----: | -----: | --------: | ----------: |
+| @cacheable/memory 2.2.2                    |      497K |            460K |      476K |       509K |   449K |   520K |      429K |        484K |
+| @cacheable/memory (storeHashSize: 1) 2.2.2 |     11.5M |           12.4M |     13.1M |      14.2M |  8.98M |  14.3M |    5.19M* |       10.8M |
+| Map (baseline)                             |    18.2M* |          26.0M* |    29.5M* |     28.2M* | 24.9M* | 20.8M* |         — |      28.9M* |
+| node-cache 5.1.2                           |     4.56M |           2.72M |     7.48M |      21.2M |  20.8M |  9.16M |     2.93M |       6.63M |
+| bentocache 1.6.1                           |      489K |            321K |      448K |       796K |   416K |   157K |      341K |        457K |
+
+*LRU suite: a limit of 10,000 items, 100,000 keys*
+
+| library                                    | set (under capacity) | set (evicting) | get (hit, full) | mixed 80/20 |
+| :----------------------------------------- | -------------------: | -------------: | --------------: | ----------: |
+| @cacheable/memory 2.2.2                    |                 462K |           184K |            412K |        375K |
+| @cacheable/memory (storeHashSize: 1) 2.2.2 |                6.59M |          2.11M |           5.42M |       4.42M |
+| quick-lru 7.3.0                            |                11.9M |         7.95M* |          22.9M* |       8.06M |
+| lru.min 1.1.5                              |               14.8M* |          7.75M |           20.1M |      10.3M* |
+| bentocache 1.6.1                           |                 475K |           368K |            415K |        454K |
+| reference LRU (baseline)                   |                12.4M |          6.34M |           21.7M |       10.1M |
+
+*LRU behavior*
+
+| library                                    | items held | get promotes | hit rate | vs exact LRU |
+| :----------------------------------------- | ---------: | -----------: | -------: | -----------: |
+| @cacheable/memory 2.2.2                    |     10,000 |          yes |    71.4% |      0.0 pts |
+| @cacheable/memory (storeHashSize: 1) 2.2.2 |     10,000 |          yes |    71.4% |      0.0 pts |
+| quick-lru 7.3.0                            |     15,000 |  approximate |    74.1% |     +2.7 pts |
+| lru.min 1.1.5                              |     10,000 |          yes |    71.4% |      0.0 pts |
+| bentocache 1.6.1                           |     10,000 |          yes |    71.4% |      0.0 pts |
+| reference LRU (baseline)                   |     10,000 |          yes |    71.4% |      0.0 pts |
+
+These results show:
+
+* The default configuration divides the keys between `16` `Map` objects. It calculates a hash for each key to select the `Map` object. This calculation uses most of the time of an operation.
+* With `storeHashSize: 1`, `CacheableMemory` uses one `Map` object and does not calculate the hash. It is then 10 to 30 times faster in this benchmark. One `Map` object holds a maximum of `16,777,216 (2^24) keys`.
+* With `storeHashSize: 1`, `CacheableMemory` is faster than `node-cache` for writes, deletes, and reads that find a value. It has 35% to 70% of the speed of a `Map`.
+* The LRU eviction of `CacheableMemory` is exact. The cache holds `lruSize` items, and a read keeps a key in the cache.
+* `quick-lru` and `lru.min` are approximately 2 to 4 times faster than `CacheableMemory` with `storeHashSize: 1` in the LRU suite.
 
 ## Maximum Time to Live (maxTtl)
 

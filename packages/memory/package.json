@@ -32,9 +32,15 @@
 		"lint": "biome check --write --error-on-warnings",
 		"test": "pnpm lint && vitest run --coverage",
 		"test:ci": "biome check --error-on-warnings && vitest run --coverage",
+		"benchmark": "pnpm --filter @cacheable/benchmark build 1>&2 && pnpm build 1>&2 && node ./benchmark/index.mjs",
 		"clean": "rimraf ./dist ./coverage ./node_modules"
 	},
 	"devDependencies": {
+		"@cacheable/benchmark": "workspace:^",
+		"bentocache": "^1.6.1",
+		"lru.min": "^1.1.5",
+		"node-cache": "^5.1.2",
+		"quick-lru": "^7.3.0",
 		"tsdown": "^0.23.0",
 		"typescript": "^7.0.2"
 	},
