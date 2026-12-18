@@ -319,16 +319,7 @@ export class CacheableMemory extends Hookified {
 		}
 
 		this._storeHashSize = value;
-
-		this._store = Array.from(
-			{ length: this._storeHashSize },
-			() => new Map<string, CacheableStoreItem>(),
-		);
-
-		// Recreating the store clears all data, so the size stats no longer describe the cache.
-		if (this._stats.enabled) {
-			this._stats.resetStoreValues();
-		}
+		this.resetStore();
 	}
 
 	/**
@@ -346,7 +337,12 @@ export class CacheableMemory extends Hookified {
 	public set storeHashAlgorithm(value:
 		| HashAlgorithm
 		| StoreHashAlgorithmFunction) {
+		if (value === this._storeHashAlgorithm) {
+			return; // The keys stay in the same stores, so the data stays
+		}
+
 		this._storeHashAlgorithm = value;
+		this.resetStore();
 	}
 
 	/**
@@ -697,13 +693,8 @@ export class CacheableMemory extends Hookified {
 	 */
 	public clear(): void {
 		this.hookSync(CacheableMemoryHooks.BEFORE_CLEAR);
-		this._store = Array.from(
-			{ length: this._storeHashSize },
-			() => new Map<string, CacheableStoreItem>(),
-		);
-		this._lru = new DoublyLinkedList<string>();
+		this.resetStore();
 		if (this._stats.enabled) {
-			this._stats.resetStoreValues();
 			this._stats.incrementClears();
 		}
 
@@ -813,6 +804,22 @@ export class CacheableMemory extends Hookified {
 				this._lru.removeOldest();
 				this.delete(oldestKey);
 			}
+		}
+	}
+
+	/**
+	 * Removes all data. The stores, the LRU list, and the size stats must always agree.
+	 * This function does not call the clear hooks and does not count a clear.
+	 * @returns {void}
+	 */
+	private resetStore(): void {
+		this._store = Array.from(
+			{ length: this._storeHashSize },
+			() => new Map<string, CacheableStoreItem>(),
+		);
+		this._lru = new DoublyLinkedList<string>();
+		if (this._stats.enabled) {
+			this._stats.resetStoreValues();
 		}
 	}
 

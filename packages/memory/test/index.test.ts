@@ -268,6 +268,42 @@ describe("CacheableMemory Store", () => {
 		expect(cache.size).toBe(5);
 	});
 
+	test("should not reset the store when setting the same algorithm", () => {
+		const cache = new CacheableMemory({
+			storeHashAlgorithm: HashAlgorithm.FNV1,
+		});
+		cache.setMany(cacheItemList);
+		cache.storeHashAlgorithm = HashAlgorithm.FNV1;
+		expect(cache.size).toBe(5);
+		expect(cache.get("key")).toBe("value");
+	});
+
+	test.each([
+		{
+			name: "storeHashSize",
+			change(cache: CacheableMemory) {
+				cache.storeHashSize = 4;
+			},
+		},
+		{
+			name: "storeHashAlgorithm",
+			change(cache: CacheableMemory) {
+				cache.storeHashAlgorithm = HashAlgorithm.FNV1;
+			},
+		},
+	])("should reset the LRU list when $name changes", ({ change }) => {
+		const cache = new CacheableMemory({ lruSize: 2 });
+		cache.set("a", 1);
+		cache.set("b", 2);
+		change(cache);
+		// The LRU list must not keep "a" and "b" from before the change.
+		cache.set("a", 10);
+		cache.set("c", 3);
+		expect([...cache.keys].sort()).toEqual(["a", "c"]);
+		expect(cache.get("a")).toBe(10);
+		expect(cache.get("c")).toBe(3);
+	});
+
 	test("should be able to set clone", () => {
 		const cache = new CacheableMemory({ useClone: true });
 		expect(cache.useClone).toBe(true);
@@ -1657,19 +1693,44 @@ describe("CacheableMemory Statistics", () => {
 		expect(cache.stats.vsize).toBeGreaterThanOrEqual(0);
 	});
 
-	test("should reset size stats when storeHashSize changes and clears the store", () => {
-		const cache = new CacheableMemory({ stats: true });
-		cache.set("a", "value-a");
-		cache.set("b", "value-b");
-		expect(cache.stats.count).toBe(2);
-		expect(cache.stats.ksize).toBeGreaterThan(0);
-		expect(cache.stats.vsize).toBeGreaterThan(0);
-		cache.storeHashSize = 32; // recreates the store, clearing all entries
-		expect(cache.size).toBe(0);
-		expect(cache.stats.count).toBe(0);
-		expect(cache.stats.ksize).toBe(0);
-		expect(cache.stats.vsize).toBe(0);
-	});
+	test.each([
+		{
+			name: "storeHashSize",
+			change(cache: CacheableMemory) {
+				cache.storeHashSize = 32;
+			},
+		},
+		{
+			name: "storeHashAlgorithm",
+			change(cache: CacheableMemory) {
+				cache.storeHashAlgorithm = HashAlgorithm.FNV1;
+			},
+		},
+	])(
+		"should clear the store and reset size stats when $name changes",
+		({ change }) => {
+			const cache = new CacheableMemory({ stats: true });
+			const keys = ["a", "b", "c", "d", "e", "f", "g", "h"];
+			for (const key of keys) {
+				cache.set(key, `value-${key}`);
+			}
+
+			expect(cache.stats.count).toBe(8);
+			expect(cache.stats.ksize).toBeGreaterThan(0);
+			expect(cache.stats.vsize).toBeGreaterThan(0);
+			change(cache); // recreates the store, clearing all entries
+			expect(cache.size).toBe(0);
+			expect([...cache.keys]).toEqual([]);
+			expect(cache.stats.count).toBe(0);
+			expect(cache.stats.ksize).toBe(0);
+			expect(cache.stats.vsize).toBe(0);
+			// A key from before the change must show one time only.
+			cache.set("a", "A");
+			expect(cache.size).toBe(1);
+			expect([...cache.keys]).toEqual(["a"]);
+			expect(cache.stats.count).toBe(1);
+		},
+	);
 
 	test("should reset store values and increment clears on clear", () => {
 		const cache = new CacheableMemory({ stats: true });
