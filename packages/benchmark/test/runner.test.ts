@@ -5,7 +5,7 @@ import { afterEach, describe, expect, test, vi } from "vitest";
 import { defineAdapter, mapAdapter } from "../src/adapter.js";
 import { runSuite } from "../src/runner.js";
 import { defineScenario, Suite } from "../src/suite.js";
-import type { CacheAdapter, Scenario } from "../src/types.js";
+import type { CacheAdapter, CacheInstance, Scenario } from "../src/types.js";
 import { Workload } from "../src/workload.js";
 import { calls, fast, PROBE_KEY, recording } from "./helpers.js";
 
@@ -675,6 +675,96 @@ describe("runSuite failures", () => {
 		);
 	});
 
+	/**
+	 * Make an adapter whose caches throw in close(). The cache of the adapter probe closes correctly.
+	 * @param options.omitHas Make a cache without has().
+	 * @param options.failSet Make set() throw for a key that is not the probe key.
+	 * @param options.async Make close() return a promise that rejects.
+	 */
+	const failingClose = (
+		options: { omitHas?: boolean; failSet?: boolean; async?: boolean } = {},
+	) => {
+		const counts = { created: 0, closeCalls: 0 };
+		const adapter: CacheAdapter = {
+			name: "broken",
+			create: () => {
+				const instance = counts.created++;
+				const store = new Map<string, unknown>();
+				const cache: CacheInstance = {
+					get: (key) => store.get(key),
+					set: (key, value) => {
+						if (options.failSet && key !== PROBE_KEY) {
+							throw new Error("write failed");
+						}
+
+						store.set(key, value);
+					},
+					close: () => {
+						counts.closeCalls++;
+						if (instance === 0) {
+							return undefined;
+						}
+
+						if (options.async) {
+							return Promise.reject(new Error("close failed"));
+						}
+
+						throw new Error("close failed");
+					},
+				};
+				if (!options.omitHas) {
+					cache.has = (key) => store.has(key);
+				}
+
+				return cache;
+			},
+		};
+		return { adapter, counts };
+	};
+
+	test.each([[false], [true]])(
+		"fails only the adapter whose close() throws after the measurement (async: %s)",
+		async (async) => {
+			const broken = failingClose({ async });
+			const noSetup = { ...getScenario, setup: undefined };
+			await expectFailure(broken.adapter, noSetup, "close failed");
+		},
+	);
+
+	test("fails an adapter whose close() throws for a scenario that it cannot run", async () => {
+		const needsHas = defineScenario({
+			name: "has",
+			requires: ["has"],
+			run: (cache, workload, index) => cache.has?.(workload.key(index)),
+		});
+		await expectFailure(
+			failingClose({ omitHas: true }).adapter,
+			needsHas,
+			"close failed",
+		);
+	});
+
+	test("keeps the first error when close() also throws", async () => {
+		// setup() throws, then close() throws.
+		await expectFailure(
+			failingClose({ failSet: true }).adapter,
+			getScenario,
+			"write failed",
+		);
+
+		// An operation throws in the first batch, then close() throws.
+		const writeScenario = defineScenario({
+			name: "set",
+			run: (cache, workload, index) =>
+				cache.set(workload.key(index), workload.value(index)),
+		});
+		await expectFailure(
+			failingClose({ failSet: true }).adapter,
+			writeScenario,
+			"write failed",
+		);
+	});
+
 	test("fails an asynchronous adapter when an operation rejects", async () => {
 		let reads = 0;
 		const adapter: CacheAdapter = {
@@ -773,6 +863,45 @@ describe("runSuite checks", () => {
 				error: "check failed",
 			},
 		]);
+	});
+
+	test("records an error from close() and closes the other caches of the checks", async () => {
+		let created = 0;
+		let closeCalls = 0;
+		const adapter: CacheAdapter = {
+			name: "broken",
+			create: () => {
+				const instance = created++;
+				const store = new Map<string, unknown>();
+				return {
+					get: (key) => store.get(key),
+					set: (key, value) => {
+						store.set(key, value);
+					},
+					close: () => {
+						closeCalls++;
+						// Instance 0 is the cache of the probe. Instance 1 is the cache of the scenario.
+						if (instance === 2) {
+							throw new Error("close failed");
+						}
+					},
+				};
+			},
+		};
+		const result = await runSuite(checked(), [adapter, mapAdapter], fast);
+
+		expect(result.checks?.rows).toEqual([
+			{
+				adapter: "broken",
+				values: { first: "a", shared: 1, second: 2 },
+				error: "close failed",
+			},
+			{
+				adapter: "Map (baseline)",
+				values: { first: "a", shared: 1, second: 2 },
+			},
+		]);
+		expect(closeCalls).toBe(created);
 	});
 
 	test("does not run the checks for an adapter that failed the probe", async () => {

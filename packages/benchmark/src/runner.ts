@@ -47,6 +47,19 @@ function errorMessage(error: unknown): string {
 	return error instanceof Error ? error.message : String(error);
 }
 
+/**
+ * Close a cache. An error from `close()` must not stop the other libraries.
+ * @returns The error message when `close()` throws or rejects.
+ */
+async function closeCache(cache: CacheInstance): Promise<string | undefined> {
+	try {
+		await cache.close?.();
+		return undefined;
+	} catch (error) {
+		return errorMessage(error);
+	}
+}
+
 function emptyMeasurement(
 	adapter: string,
 	status: "skipped" | "failed",
@@ -137,17 +150,20 @@ async function prepare(
 	try {
 		const missing = missingCapabilities(cache, scenario.requires);
 		if (missing.length > 0) {
-			await cache.close?.();
-			return emptyMeasurement(
-				info.label,
-				"skipped",
-				`The cache has no ${missing.map((name) => `${name}()`).join(", ")} method.`,
-			);
+			const closeError = await closeCache(cache);
+			return closeError
+				? emptyMeasurement(info.label, "failed", closeError)
+				: emptyMeasurement(
+						info.label,
+						"skipped",
+						`The cache has no ${missing.map((name) => `${name}()`).join(", ")} method.`,
+					);
 		}
 
 		await scenario.setup?.(cache, workload);
 	} catch (error) {
-		await cache.close?.();
+		// The report shows the first error. An error from close() does not replace it.
+		await closeCache(cache);
 		return emptyMeasurement(info.label, "failed", errorMessage(error));
 	}
 
@@ -269,7 +285,7 @@ async function runScenario(
 			try {
 				await step(state);
 			} catch (error) {
-				await state.cache.close?.();
+				await closeCache(state.cache);
 				states[index] = emptyMeasurement(
 					state.entry.info.label,
 					"failed",
@@ -306,7 +322,14 @@ async function runScenario(
 			continue;
 		}
 
-		await state.cache.close?.();
+		const closeError = await closeCache(state.cache);
+		if (closeError) {
+			measurements.push(
+				emptyMeasurement(state.entry.info.label, "failed", closeError),
+			);
+			continue;
+		}
+
 		const summary = summarize(state.samples);
 		const averageNs = summary.mean * NANOSECONDS_PER_MILLISECOND;
 		measurements.push({
@@ -359,7 +382,10 @@ async function runChecks(
 			row.error = errorMessage(checkError);
 		} finally {
 			for (const cache of created) {
-				await cache.close?.();
+				const closeError = await closeCache(cache);
+				if (closeError && !row.error) {
+					row.error = closeError;
+				}
 			}
 		}
 
