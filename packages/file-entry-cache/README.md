@@ -385,7 +385,7 @@ const descriptor = cache.getFileDescriptor('./src/index.js');
 
 // This will throw an error - attempts to access parent directory
 try {
-    cache.getFileDescriptor('../../../etc/passwd');
+    cache.getFileDescriptor('../../../other-project/config.json');
 } catch (error) {
     console.error(error); // Path traversal attempt blocked
 }
@@ -442,7 +442,7 @@ const cache = new FileEntryCache({
 
 // All file operations are now restricted to the workspace
 cache.getFileDescriptor('./src/app.js');  // ✓ Allowed
-cache.getFileDescriptor('/etc/passwd');   // ✗ Blocked (absolute path outside cwd)
+cache.getFileDescriptor('/other-project/app.js'); // ✗ Blocked (absolute path outside cwd)
 cache.getFileDescriptor('../../../root'); // ✗ Blocked (path traversal)
 ```
 
