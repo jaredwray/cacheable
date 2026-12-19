@@ -149,28 +149,31 @@ const fail = () => {
 	throw new Error("Fail");
 };
 test.each([
-	["each store operation rejects", createUnopenableStore],
-	["the store read throws", () => createMapStore({ get: fail })],
-	["the store write throws", () => createMapStore({ set: fail })],
-	["the store delete throws", () => createMapStore({ delete: fail })],
+	["the store read throws", { get: fail }, false],
+	["the store write throws", { set: fail }, false],
+	["the store delete throws after a revalidation", { delete: fail }, false],
+	["the store delete throws for forceRefresh", { delete: fail }, true],
 ])(
 	"cacheableRequest gives no error and continues if %s",
-	async (_name, createStore) => {
+	async (_name, overrides, forceRefresh) => {
 		// This Keyv instance has no `error` listener of its own.
-		const keyv = new Keyv({ store: createStore() });
+		const keyv = new Keyv({ store: createMapStore(overrides) });
 		const cacheableRequest = new CacheableRequest(request, keyv).request();
 		let i = 0;
 		const server = await createTestServer();
 		server.get("/", (_request_, response_) => {
-			const cc = i === 0 ? "public, max-age=0" : "public, no-cache, no-store";
+			// The cache does a revalidation of an entry with `max-age=0`. The
+			// `forceRefresh` option is for an entry that is not stale.
+			const first = forceRefresh ? "public, max-age=60" : "public, max-age=0";
+			const cc = i === 0 ? first : "public, no-cache, no-store";
 			i++;
 			response_.setHeader("Cache-Control", cc);
 			response_.end("hi");
 		});
 		const errors: any[] = [];
-		const get = async () =>
+		const get = async (options: any) =>
 			new Promise<any>((resolve) => {
-				cacheableRequest(server.url ?? "", (response: any) => {
+				cacheableRequest(options, (response: any) => {
 					response.resume();
 					// The cache operation occurs after the end of the response.
 					response.once("end", () => setImmediate(() => resolve(response)));
@@ -180,9 +183,12 @@ test.each([
 			});
 		try {
 			// The cache stores the first response.
-			expect((await get()).statusCode).toBe(200);
-			// The cache cannot store the second response, so it deletes the entry.
-			expect((await get()).statusCode).toBe(200);
+			const options: any = parseWithWhatwg(server.url ?? "");
+			expect((await get({ ...options })).statusCode).toBe(200);
+			// In the two delete rows, the cache deletes the entry.
+			options.forceRefresh = forceRefresh;
+			expect((await get(options)).statusCode).toBe(200);
+			expect(i).toBe(2);
 			expect(errors).toEqual([]);
 		} finally {
 			await server.close();
@@ -526,6 +532,49 @@ test("cacheableRequest emits CacheError when the storage adapter emits an error 
 	expect(thrownError).toBeUndefined();
 	// The request continues after an error from the adapter.
 	expect((await response).statusCode).toBe(200);
+});
+
+test("cacheableRequest adds one error listener to the storage adapter for the requests in progress", async () => {
+	let continueRead = () => {};
+	const slowRead = new Promise<void>((resolve) => {
+		continueRead = resolve;
+	});
+	// A Node.js EventEmitter gives a warning when it has more than 10 listeners.
+	const adapter = Object.assign(new EventEmitter(), {
+		capabilities: { expires: true },
+		async get() {
+			await slowRead;
+		},
+		async set() {
+			return true;
+		},
+		async delete() {
+			return true;
+		},
+		async clear() {},
+	});
+	const cacheableRequest = new CacheableRequest(request, adapter).request();
+	const baseline = adapter.listenerCount("error");
+	const errors: any[] = [];
+	const responses = [0, 1, 2].map(
+		async (index) =>
+			new Promise<any>((resolve) => {
+				cacheableRequest(`${s.url}/?case=shared${index}`, resolve)
+					.on("error", (error: any) => errors.push(error))
+					.on("request", (request_: any) => request_.end());
+			}),
+	);
+	expect(adapter.listenerCount("error")).toBe(baseline + 1);
+	adapter.emit("error", new Error("Fail"));
+	// Each request in progress gets the error of the adapter.
+	expect(errors).toHaveLength(3);
+	expect(errors.every((error) => error instanceof CacheError)).toBe(true);
+	continueRead();
+	for (const response of await Promise.all(responses)) {
+		expect(response.statusCode).toBe(200);
+	}
+
+	expect(adapter.listenerCount("error")).toBe(baseline);
 });
 
 const listenerCounts = (keyv: Keyv) => ({

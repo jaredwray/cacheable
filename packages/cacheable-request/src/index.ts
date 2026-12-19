@@ -337,33 +337,24 @@ class CacheableRequest {
 				};
 
 				const cachek = this.cache;
-				const adapter: any =
-					typeof cachek.store.on === "function" ? cachek.store : undefined;
 				// Each request in progress gets an `error` event from the storage
 				// adapter, and the request continues. Keyv also emits `error` for a store
 				// operation that fails. That error does not go to the request.
 				const errorHandler = (error: Error) =>
 					ee.emit("error", new CacheError(error));
-				// Keyv emits the `error` of the adapter again. Keyv throws the error if
-				// the Keyv instance has no `error` listener.
-				const keyvErrorHandler = () => {
-					/* do nothing */
-				};
 
-				// Register with on() and remove the same reference on every termination
-				// path, so the listener count stays bounded.
+				// Remove the same reference on every termination path, so the
+				// listener count stays bounded.
 				let pendingRequest: any;
 				const removeErrorHandler = () => {
-					cachek.removeListener("error", keyvErrorHandler);
-					adapter?.removeListener("error", errorHandler);
+					removeAdapterErrorHandler(cachek, errorHandler);
 					pendingRequest?.removeListener("error", removeErrorHandler);
 					pendingRequest?.removeListener("abort", removeErrorHandler);
 					pendingRequest?.removeListener("close", removeErrorHandler);
 					pendingRequest = undefined;
 				};
 
-				cachek.on("error", keyvErrorHandler);
-				adapter?.on("error", errorHandler);
+				addAdapterErrorHandler(cachek, errorHandler);
 				ee.on("error", removeErrorHandler);
 				ee.on("response", removeErrorHandler);
 				// Aborted or destroyed requests never emit "response", so clean up
@@ -403,6 +394,59 @@ class CacheableRequest {
 	runHook = async (name: string, ...arguments_: any[]): Promise<CacheValue> =>
 		this.hooks.get(name)?.(...arguments_);
 }
+
+type AdapterErrorHandler = (error: Error) => void;
+
+type AdapterErrorRoute = {
+	handlers: Set<AdapterErrorHandler>;
+	adapter: any;
+	onAdapterError: AdapterErrorHandler;
+	onKeyvError: () => void;
+};
+
+// A Keyv instance has one route while it has requests in progress. Thus the storage
+// adapter has one `error` listener, and not one listener for each request.
+const adapterErrorRoutes = new WeakMap<Keyv, AdapterErrorRoute>();
+
+const addAdapterErrorHandler = (cache: Keyv, handler: AdapterErrorHandler) => {
+	let route = adapterErrorRoutes.get(cache);
+	if (!route) {
+		const handlers = new Set<AdapterErrorHandler>();
+		route = {
+			handlers,
+			adapter: typeof cache.store.on === "function" ? cache.store : undefined,
+			onAdapterError(error: Error) {
+				for (const handler_ of [...handlers]) {
+					handler_(error);
+				}
+			},
+			// Keyv emits the `error` of the adapter again. Keyv throws the error if
+			// the Keyv instance has no `error` listener.
+			onKeyvError() {
+				/* do nothing */
+			},
+		};
+		adapterErrorRoutes.set(cache, route);
+		cache.on("error", route.onKeyvError);
+		route.adapter?.on("error", route.onAdapterError);
+	}
+
+	route.handlers.add(handler);
+};
+
+const removeAdapterErrorHandler = (
+	cache: Keyv,
+	handler: AdapterErrorHandler,
+) => {
+	const route = adapterErrorRoutes.get(cache);
+	if (!route?.handlers.delete(handler) || route.handlers.size > 0) {
+		return;
+	}
+
+	adapterErrorRoutes.delete(cache);
+	cache.removeListener("error", route.onKeyvError);
+	route.adapter?.removeListener("error", route.onAdapterError);
+};
 
 // Keyv 6 rejects when a store operation fails and the Keyv instance has no `error` listener.
 // With a listener, Keyv emits `error` and gives `undefined` or `false`.

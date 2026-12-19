@@ -36,11 +36,16 @@
 * **Values in a Map**: Keyv 6 changed the layout of the values in a `Map`. To read an entry, use `cacheableRequest.cache`. Do not read the `Map`.
 * **Keyv `error` listener**: Keyv 6 throws the error when it emits `error` and no listener exists. A storage adapter can emit `error` at any time. `cacheable-request` adds a listener to the Keyv instance that it makes. If you pass a Keyv instance, add a listener to it: `keyv.on('error', handler)`.
 
-Store failures operate as in version 14 with the default Keyv options:
+A store failure does not stop a request:
 
-* A store operation that fails does not stop the request, and the request gets no `error` event. A read that fails is a cache miss.
+* A store operation that fails does not stop the request. A read that fails is a cache miss. `cacheable-request` gives no `error` event to the request for this failure.
 * Keyv emits the error on the Keyv instance. To get these errors, add a listener: `cacheableRequest.cache.on('error', handler)`.
-* An `error` event from the storage adapter gives a `CacheError` to each request in progress. The requests continue.
+* An `error` event from the storage adapter gives a `CacheError` to each request in progress. The requests continue. Some storage adapters emit `error` when an operation fails. For example, `@keyv/redis` does this by default.
+
+Version 14 gave the same results for a store read that failed and for an `error` event from the storage adapter. These results are different from version 14:
+
+* An entry that Keyv cannot decode is now a cache miss. Version 14 gave a `CacheError` to the request.
+* A store write or delete that fails gives no `error` event to a request. Version 14 gave a `CacheError` to other requests in progress.
 
 Refer to the [Keyv v5 to v6 migration guide](https://keyv.org/docs/migration/v5-to-v6/) for the changes in Keyv.
 
