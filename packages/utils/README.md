@@ -34,6 +34,7 @@
 * [Wrap / Memoization for Sync and Async Functions](#wrap--memoization-for-sync-and-async-functions)
 * [Get Or Set Memoization Function](#get-or-set-memoization-function)
 * [Cache Tags](#cache-tags)
+* [v2 to v3 Changes](#v2-to-v3-changes)
 * [How to Contribute](#how-to-contribute)
 * [License and Copyright](#license-and-copyright)
 
@@ -824,7 +825,7 @@ const cacheTags = new CacheTags({ store, onError: (error) => console.error(error
 await cacheTags.setKeyTags('user:42', ['users'], { ttl: 3600000, nonBlocking: true });
 ```
 
-The `getKeysByTag` method returns the keys currently referencing a given tag. It iterates the Keyv namespace and is therefore an `O(N)` operation. It is intended for debugging and tests rather than hot paths.
+The `getKeysByTag` method returns the keys currently referencing a given tag. It iterates the Keyv namespace and is therefore an `O(N)` operation. It is intended for debugging and tests rather than hot paths. It returns an empty array for a store that does not support iteration.
 
 ```typescript
 await cacheTags.setKeyTags('user:1', ['users']);
@@ -845,6 +846,16 @@ Tag version counters are stored without a TTL because they must outlive any key 
 The namespace defaults to `default` and can be set via the constructor. Two services configured with different namespaces can share the same store without seeing each other's tags or keys.
 
 The read-version then write-snapshot sequence in `setKeyTags` is not atomic across processes. A concurrent `invalidateTag` that runs between the read and the write can leave a freshly written key referencing a stale version. An atomic Redis fast path using `MULTI` or Lua is a planned future enhancement.
+
+# v2 to v3 Changes
+
+Version 3 uses [Keyv](https://keyv.org) version 6. These changes can have an effect on your application:
+
+* **Node.js**: Node.js 22.19 or later is necessary.
+* **`CacheTags`**: The `store` option is a Keyv 6 instance.
+* **`isKeyvInstance()`**: This function returns `true` for a Keyv 6 instance, also for an instance from a different copy of the `keyv` module. It returns `false` for a Keyv 5 instance.
+
+Refer to the [Keyv v5 to v6 migration guide](https://keyv.org/docs/migration/v5-to-v6/) for the changes in Keyv.
 
 # How to Contribute
 

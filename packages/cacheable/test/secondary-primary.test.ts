@@ -1,8 +1,15 @@
 import { getTtlFromExpires, sleep } from "@cacheable/utils";
 import { faker } from "@faker-js/faker";
-import { Keyv } from "keyv";
+import { Keyv, type KeyvValue } from "keyv";
 import { expect, test } from "vitest";
 import { Cacheable, CacheableHooks } from "../src/index.js";
+
+// Reads the entry of a key from a store, with its expiry time.
+const getRaw = async (
+	store: Keyv | undefined,
+	key: string,
+): Promise<KeyvValue<unknown> | undefined> =>
+	(await store?.getRaw(key)) as KeyvValue<unknown> | undefined;
 
 test("should set a new ttl when secondary is setting primary", async () => {
 	const secondary = new Keyv({ ttl: 100 });
@@ -25,12 +32,12 @@ test("should set a new ttl when secondary is setting primary", async () => {
 
 	// Remove the item from primary
 	await cacheable.primary.delete(data.key);
-	const primaryResult1 = await cacheable.primary.get(data.key, { raw: true });
+	const primaryResult1 = await getRaw(cacheable.primary, data.key);
 	expect(primaryResult1).toEqual(undefined);
 
 	// Update the item from secondary
 	await cacheable.get(data.key);
-	const primaryResult2 = await cacheable.primary.get(data.key, { raw: true });
+	const primaryResult2 = await getRaw(cacheable.primary, data.key);
 	expect(primaryResult2?.value).toEqual(data.value);
 
 	const ttlFromExpires = getTtlFromExpires(primaryResult2?.expires);
@@ -38,13 +45,11 @@ test("should set a new ttl when secondary is setting primary", async () => {
 
 	// Now make sure that it expires after 10 seconds
 	await sleep(20);
-	const primaryResult3 = await cacheable.primary.get(data.key, { raw: true });
+	const primaryResult3 = await getRaw(cacheable.primary, data.key);
 	expect(primaryResult3).toEqual(undefined);
 
 	// Verify that the secondary is still there
-	const secondaryResult = await cacheable.secondary?.get(data.key, {
-		raw: true,
-	});
+	const secondaryResult = await getRaw(cacheable.secondary, data.key);
 	expect(secondaryResult?.value).toEqual(data.value);
 });
 
@@ -64,7 +69,7 @@ test("should use the cacheable default ttl on secondary -> primary", async () =>
 	expect(result).toEqual(data.value);
 
 	// Get the value from primary raw to validate it has expires
-	const primaryResult = await cacheable.primary.get(data.key, { raw: true });
+	const primaryResult = await getRaw(cacheable.primary, data.key);
 	expect(primaryResult?.value).toEqual(data.value);
 
 	const ttlFromExpires = getTtlFromExpires(primaryResult?.expires);
@@ -89,7 +94,7 @@ test("should use the primary ttl on secondary -> primary", async () => {
 	expect(result).toEqual(data.value);
 
 	// Get the value from primary raw to validate it has expires
-	const primaryResult = await cacheable.primary.get(data.key, { raw: true });
+	const primaryResult = await getRaw(cacheable.primary, data.key);
 	expect(primaryResult?.value).toEqual(data.value);
 
 	const ttlFromExpires = getTtlFromExpires(primaryResult?.expires);
@@ -114,7 +119,7 @@ test("should use the secondary ttl on secondary -> primary", async () => {
 	expect(result).toEqual(data.value);
 
 	// Get the value from primary raw to validate it has expires
-	const primaryResult = await cacheable.primary.get(data.key, { raw: true });
+	const primaryResult = await getRaw(cacheable.primary, data.key);
 	expect(primaryResult?.value).toEqual(data.value);
 
 	const ttlFromExpires = getTtlFromExpires(primaryResult?.expires);
@@ -136,16 +141,14 @@ test("should respect per-store ttl on set when secondary has its own ttl", async
 	await cacheable.set(data.key, data.value);
 
 	// Primary should use cacheable ttl (100ms) since it has no own ttl
-	const primaryResult = await cacheable.primary.get(data.key, { raw: true });
+	const primaryResult = await getRaw(cacheable.primary, data.key);
 	expect(primaryResult?.value).toEqual(data.value);
 	const primaryTtl = getTtlFromExpires(primaryResult?.expires);
 	expect(primaryTtl).toBeGreaterThan(90);
 	expect(primaryTtl).toBeLessThan(110);
 
 	// Secondary should use its own ttl (500ms) instead of cacheable ttl (100ms)
-	const secondaryResult = await cacheable.secondary?.get(data.key, {
-		raw: true,
-	});
+	const secondaryResult = await getRaw(cacheable.secondary, data.key);
 	expect(secondaryResult?.value).toEqual(data.value);
 	const secondaryTtl = getTtlFromExpires(secondaryResult?.expires);
 	expect(secondaryTtl).toBeGreaterThan(450);
@@ -166,16 +169,14 @@ test("should respect per-store ttl on set when primary has its own ttl", async (
 	await cacheable.set(data.key, data.value);
 
 	// Primary should use its own ttl (200ms) instead of cacheable ttl (500ms)
-	const primaryResult = await cacheable.primary.get(data.key, { raw: true });
+	const primaryResult = await getRaw(cacheable.primary, data.key);
 	expect(primaryResult?.value).toEqual(data.value);
 	const primaryTtl = getTtlFromExpires(primaryResult?.expires);
 	expect(primaryTtl).toBeGreaterThan(190);
 	expect(primaryTtl).toBeLessThan(210);
 
 	// Secondary should use cacheable ttl (500ms) since it has no own ttl
-	const secondaryResult = await cacheable.secondary?.get(data.key, {
-		raw: true,
-	});
+	const secondaryResult = await getRaw(cacheable.secondary, data.key);
 	expect(secondaryResult?.value).toEqual(data.value);
 	const secondaryTtl = getTtlFromExpires(secondaryResult?.expires);
 	expect(secondaryTtl).toBeGreaterThan(490);
@@ -196,15 +197,13 @@ test("should use explicit ttl over store and cacheable ttl", async () => {
 	await cacheable.set(data.key, data.value, 50);
 
 	// Both stores should use the explicit ttl (50ms)
-	const primaryResult = await cacheable.primary.get(data.key, { raw: true });
+	const primaryResult = await getRaw(cacheable.primary, data.key);
 	expect(primaryResult?.value).toEqual(data.value);
 	const primaryTtl = getTtlFromExpires(primaryResult?.expires);
 	expect(primaryTtl).toBeGreaterThan(40);
 	expect(primaryTtl).toBeLessThan(55);
 
-	const secondaryResult = await cacheable.secondary?.get(data.key, {
-		raw: true,
-	});
+	const secondaryResult = await getRaw(cacheable.secondary, data.key);
 	expect(secondaryResult?.value).toEqual(data.value);
 	const secondaryTtl = getTtlFromExpires(secondaryResult?.expires);
 	expect(secondaryTtl).toBeGreaterThan(40);
@@ -229,15 +228,13 @@ test("should apply BEFORE_SET hook ttl override to both stores", async () => {
 	await cacheable.set(data.key, data.value);
 
 	// Both stores should use the hook-overridden ttl (30ms)
-	const primaryResult = await cacheable.primary.get(data.key, { raw: true });
+	const primaryResult = await getRaw(cacheable.primary, data.key);
 	expect(primaryResult?.value).toEqual(data.value);
 	const primaryTtl = getTtlFromExpires(primaryResult?.expires);
 	expect(primaryTtl).toBeGreaterThan(20);
 	expect(primaryTtl).toBeLessThan(35);
 
-	const secondaryResult = await cacheable.secondary?.get(data.key, {
-		raw: true,
-	});
+	const secondaryResult = await getRaw(cacheable.secondary, data.key);
 	expect(secondaryResult?.value).toEqual(data.value);
 	const secondaryTtl = getTtlFromExpires(secondaryResult?.expires);
 	expect(secondaryTtl).toBeGreaterThan(20);

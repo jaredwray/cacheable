@@ -36,6 +36,7 @@ Here are some of the main features of `CacheableMemory`:
 * [Keyv Storage Adapter - KeyvCacheableMemory](#keyv-storage-adapter---keyvcacheablememory)
 * [Wrap / Memoization for Sync and Async Functions](#wrap--memoization-for-sync-and-async-functions)
 * [Get Or Set Memoization Function](#get-or-set-memoization-function)
+* [v2 to v3 Changes](#v2-to-v3-changes)
 * [How to Contribute](#how-to-contribute)
 * [License and Copyright](#license-and-copyright)
 
@@ -546,6 +547,24 @@ const generateKey: GetOrSetSyncKey = (options) => `user:${options?.ttl}`;
 
 const value = cache.getOrSet(generateKey, () => Math.random() * 100, { ttl: '1h' });
 ```
+
+# v2 to v3 Changes
+
+Version 3 uses [Keyv](https://keyv.org) version 6. These changes apply to `KeyvCacheableMemory` and `createKeyv()`:
+
+* **Node.js**: Node.js 22.19 or later is necessary.
+* **Keyv 6 storage adapter**: `KeyvCacheableMemory` follows the storage adapter contract of Keyv 6. Use it with a Keyv 6 instance. Do not use it as the store of a Keyv 5 instance. Keyv 5 gives a time to live to `set()`, and each entry with a time to live then expires immediately.
+* **`set(key, value, expires)`**: The third argument is the absolute expiry time, in milliseconds since the Unix epoch. In version 2, it was a time to live in milliseconds. If you call `set()` on the adapter, change this argument. With no third argument, the adapter uses its default `ttl`, as in version 2.
+* **TTL of zero or less in `keyv.set()`**: Keyv 6 gives no expiry time to the adapter for a TTL of zero or less. The adapter then uses its default `ttl`. A TTL of zero gives the same result as in version 2. In version 2, an entry with a negative TTL expired immediately.
+* **Results**: `set()` returns `true`. `setMany()` and `deleteMany()` return one boolean for each key. `setMany()` takes entries of the form `{ key, value, expires }`.
+* **Events**: `KeyvCacheableMemory` now extends `Hookified`. The `on()` function adds a listener to the adapter and returns the adapter with the type `IEventEmitter`. The adapter emits the `error` event of the `CacheableMemory` instance of each namespace. In version 2, `on()` added the listener to the `CacheableMemory` instance of the current namespace only.
+* **`error` listener**: Keyv 6 throws the error when it emits `error` and no listener exists. `CacheableMemory` emits `error` only for an `lruSize` that is too large. If you set `lruSize` on the store of a Keyv instance, add a listener: `keyv.on('error', handler)`.
+* **`createKeyv()`**: This function returns a Keyv 6 instance with `serialization` set to `false`. In version 2, it removed the `serialize` and `deserialize` functions of the Keyv 5 instance.
+* **Keys with a namespace**: Version 2 stored the key `foo` as `ns:foo` in the `CacheableMemory` instance of the namespace `ns`. Version 3 stores the key as `foo`.
+* **Hooks of the store**: When Keyv gives an expiry time, the `ttl` of each item in the `BEFORE_SET`, `AFTER_SET`, `BEFORE_SET_MANY`, and `AFTER_SET_MANY` hooks of `CacheableMemory` is an object of the form `{ expire }`. In version 2, it was a number.
+* **`CacheableMemory.setMany()`**: The `ttl` of an item can now be a `SetOptions` object, as in `set()`.
+
+Refer to the [Keyv v5 to v6 migration guide](https://keyv.org/docs/migration/v5-to-v6/) for the changes in Keyv.
 
 # How to Contribute
 

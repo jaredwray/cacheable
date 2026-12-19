@@ -449,12 +449,7 @@ export class CacheTags {
 		}
 
 		const prefix = this.keyPrefix();
-		const iterator = this._store.iterator?.(this._store.namespace);
-		if (!iterator) {
-			return result;
-		}
-
-		for await (const [storedKey, value] of iterator) {
+		for await (const [storedKey, value] of this._store.iterator()) {
 			if (typeof storedKey !== "string" || !storedKey.startsWith(prefix)) {
 				continue;
 			}
