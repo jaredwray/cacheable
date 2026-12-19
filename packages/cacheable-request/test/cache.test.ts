@@ -6,7 +6,7 @@ import { gunzip, gzip } from "node:zlib";
 import delay from "delay";
 import getStream from "get-stream";
 import { Keyv } from "keyv";
-import { afterAll, beforeAll, expect, test } from "vitest";
+import { afterAll, beforeAll, expect, test, vi } from "vitest";
 import CacheableRequest, {
 	type CacheValue,
 	onResponse,
@@ -516,41 +516,25 @@ test("TTL is not passed to cache if strictTtl is false", async () => {
 	const options = { strictTtl: false, ...parseWithWhatwg(s.url + endpoint) };
 	await cacheableRequestHelper(options);
 });
+// Keyv 6 gives a store the expiry time or the time that remains to it, not the TTL.
+// Thus these tests read the TTL that Keyv gets.
 test("Setting opts.maxTtl will limit the TTL", async () => {
-	expect.assertions(1);
 	const endpoint = "/cache";
-	const store = new Map();
-	const cache = {
-		get: store.get.bind(store),
-		set(key: any, value: any, ttl: number) {
-			expect(ttl).toBe(1000);
-			return store.set(key, value);
-		},
-		delete: store.delete.bind(store),
-		clear: store.clear.bind(store),
-	};
-	const cacheableRequest = new CacheableRequest(request, cache);
+	const cacheableRequest = new CacheableRequest(request, new Map());
+	const set = vi.spyOn(cacheableRequest.cache, "set");
 	const cacheableRequestHelper = promisify(cacheableRequest.request());
 	const options = {
 		...parseWithWhatwg(s.url + endpoint),
 		maxTtl: 1000,
 	};
 	await cacheableRequestHelper(options);
+	expect(set).toHaveBeenCalledTimes(1);
+	expect(set.mock.calls[0][2]).toBe(1000);
 });
 test("Setting opts.maxTtl when opts.strictTtl is true will use opts.maxTtl if it's smaller", async () => {
-	expect.assertions(1);
 	const endpoint = "/cache";
-	const store = new Map();
-	const cache = {
-		get: store.get.bind(store),
-		set(key: any, value: any, ttl: number) {
-			expect(ttl === 1000).toBeTruthy();
-			return store.set(key, value);
-		},
-		delete: store.delete.bind(store),
-		clear: store.clear.bind(store),
-	};
-	const cacheableRequest = new CacheableRequest(request, cache);
+	const cacheableRequest = new CacheableRequest(request, new Map());
+	const set = vi.spyOn(cacheableRequest.cache, "set");
 	const cacheableRequestHelper = promisify(cacheableRequest.request());
 	const options = {
 		...parseWithWhatwg(s.url + endpoint),
@@ -558,6 +542,8 @@ test("Setting opts.maxTtl when opts.strictTtl is true will use opts.maxTtl if it
 		maxTtl: 1000,
 	};
 	await cacheableRequestHelper(options);
+	expect(set).toHaveBeenCalledTimes(1);
+	expect(set.mock.calls[0][2]).toBe(1000);
 });
 test("Setting opts.maxTtl when opts.strictTtl is true will use remote TTL if it's smaller", async () => {
 	expect.assertions(1);
