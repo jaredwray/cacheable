@@ -6,7 +6,7 @@ import { gunzip, gzip } from "node:zlib";
 import delay from "delay";
 import getStream from "get-stream";
 import { Keyv } from "keyv";
-import { afterAll, beforeAll, expect, test } from "vitest";
+import { afterAll, beforeAll, expect, test, vi } from "vitest";
 import CacheableRequest, {
 	type CacheValue,
 	onResponse,
@@ -258,27 +258,11 @@ test("Cacheable responses have unique cache key", async () => {
 	expect(firstResponse.body).not.toBe(secondResponse.body);
 });
 
+// Keyv does not give an error from the store to the request. Thus an assertion in the store
+// cannot make a test fail, and this function compares the key after the request.
 const testCacheKey = async (input: any, expected: string) => {
-	const expectKey = `cacheable-request:${expected}`;
-	// biome-ignore lint/correctness/noUnusedVariables: legacy
-	let actualKey: string | undefined;
-	const store = new Map();
-	const cache = {
-		get(key: string) {
-			actualKey = key;
-			expect(key).toBe(expectKey);
-		},
-		set(key: any, value: any) {
-			// Expect(ttl).toBe(1000);
-			actualKey = key;
-			return store.set(key, value);
-		},
-		delete: store.delete.bind(store),
-		clear: store.clear.bind(store),
-	};
-	const cacheableRequest = new CacheableRequest(request, cache);
-	const cacheableRequestHelper = promisify(cacheableRequest.request());
-	await cacheableRequestHelper(input);
+	const actualKey = await testCacheKeyReturn(input);
+	expect(actualKey).toBe(`cacheable-request::${expected}`);
 };
 
 const testCacheKeyReturn = async (input: any) => {
@@ -305,7 +289,7 @@ test(
 	"return with GET",
 	async () => {
 		const expected = "GET:http://mockhttp.org";
-		const expectKey = `cacheable-request:${expected}`;
+		const expectKey = `cacheable-request::${expected}`;
 		const actualKey = await testCacheKeyReturn("http://mockhttp.org");
 		expect(actualKey).toBe(expectKey);
 	},
@@ -314,14 +298,14 @@ test(
 
 test("strips default path", async () => {
 	const expected = "GET:http://mockhttp.org";
-	const expectKey = `cacheable-request:${expected}`;
+	const expectKey = `cacheable-request::${expected}`;
 	const actualKey = await testCacheKeyReturn("http://mockhttp.org/");
 	expect(actualKey).toBe(expectKey);
 });
 
 test("keeps trailing /", async () => {
 	const expected = "GET:http://mockhttp.org/test/";
-	const expectKey = `cacheable-request:${expected}`;
+	const expectKey = `cacheable-request::${expected}`;
 	const actualKey = await testCacheKeyReturn("http://mockhttp.org/test/");
 	expect(actualKey).toBe(expectKey);
 });
@@ -334,7 +318,7 @@ test("return without slash", async () => {
 		path: "/",
 	};
 	const expected = "GET:http://mockhttp.org";
-	const expectKey = `cacheable-request:${expected}`;
+	const expectKey = `cacheable-request::${expected}`;
 	const actualKey = await testCacheKeyReturn(options);
 	expect(actualKey).toBe(expectKey);
 });
@@ -346,7 +330,7 @@ test("return without port", async () => {
 		path: "/",
 	};
 	const expected = "GET:http://mockhttp.org";
-	const expectKey = `cacheable-request:${expected}`;
+	const expectKey = `cacheable-request::${expected}`;
 	const actualKey = await testCacheKeyReturn(options);
 	expect(actualKey).toBe(expectKey);
 });
@@ -358,7 +342,7 @@ test("return with url and port", async () => {
 		path: "/",
 	};
 	const expected = "GET:http://mockhttp.org:8080";
-	const expectKey = `cacheable-request:${expected}`;
+	const expectKey = `cacheable-request::${expected}`;
 	const actualKey = await testCacheKeyReturn(options);
 	expect(actualKey).toBe(expectKey);
 });
@@ -368,7 +352,7 @@ test("return with protocol", async () => {
 		host: "mockhttp.org",
 	};
 	const expected = "GET:http://mockhttp.org";
-	const expectKey = `cacheable-request:${expected}`;
+	const expectKey = `cacheable-request::${expected}`;
 	const actualKey = await testCacheKeyReturn(options);
 	expect(actualKey).toBe(expectKey);
 });
@@ -379,7 +363,7 @@ test("hostname over host", async () => {
 		hostname: "mockhttp.org",
 	};
 	const expected = "GET:http://mockhttp.org";
-	const expectKey = `cacheable-request:${expected}`;
+	const expectKey = `cacheable-request::${expected}`;
 	const actualKey = await testCacheKeyReturn(options);
 	expect(actualKey).toBe(expectKey);
 });
@@ -402,7 +386,7 @@ test("ignores search", async () =>
 			path: "/?foo=bar",
 			search: "?bar=baz",
 		},
-		`GET:localhost:${s.port}/?foo=bar`,
+		`GET:http://localhost:${s.port}/?foo=bar`,
 	));
 
 test("ignores query", async () =>
@@ -413,7 +397,7 @@ test("ignores query", async () =>
 			path: "/?foo=bar",
 			query: { bar: "baz" },
 		},
-		`GET:localhost:${s.port}/?foo=bar`,
+		`GET:http://localhost:${s.port}/?foo=bar`,
 	));
 
 // Test('auth should be in url', async () => testCacheKey({auth: 'user:pass'}, 'GET:user:pass@localhost'));
@@ -434,7 +418,7 @@ test("adds the SHA-256 digest of the request body to the cache key", async () =>
 		body: "hello",
 	});
 	expect(actualKey).toBe(
-		`cacheable-request:POST:${s.url}/cache:${sha256OfHello}`,
+		`cacheable-request::POST:${s.url}/cache:${sha256OfHello}`,
 	);
 });
 
@@ -516,41 +500,25 @@ test("TTL is not passed to cache if strictTtl is false", async () => {
 	const options = { strictTtl: false, ...parseWithWhatwg(s.url + endpoint) };
 	await cacheableRequestHelper(options);
 });
+// Keyv 6 gives a store the expiry time or the time that remains to it, not the TTL.
+// Thus these tests read the TTL that Keyv gets.
 test("Setting opts.maxTtl will limit the TTL", async () => {
-	expect.assertions(1);
 	const endpoint = "/cache";
-	const store = new Map();
-	const cache = {
-		get: store.get.bind(store),
-		set(key: any, value: any, ttl: number) {
-			expect(ttl).toBe(1000);
-			return store.set(key, value);
-		},
-		delete: store.delete.bind(store),
-		clear: store.clear.bind(store),
-	};
-	const cacheableRequest = new CacheableRequest(request, cache);
+	const cacheableRequest = new CacheableRequest(request, new Map());
+	const set = vi.spyOn(cacheableRequest.cache, "set");
 	const cacheableRequestHelper = promisify(cacheableRequest.request());
 	const options = {
 		...parseWithWhatwg(s.url + endpoint),
 		maxTtl: 1000,
 	};
 	await cacheableRequestHelper(options);
+	expect(set).toHaveBeenCalledTimes(1);
+	expect(set.mock.calls[0][2]).toBe(1000);
 });
 test("Setting opts.maxTtl when opts.strictTtl is true will use opts.maxTtl if it's smaller", async () => {
-	expect.assertions(1);
 	const endpoint = "/cache";
-	const store = new Map();
-	const cache = {
-		get: store.get.bind(store),
-		set(key: any, value: any, ttl: number) {
-			expect(ttl === 1000).toBeTruthy();
-			return store.set(key, value);
-		},
-		delete: store.delete.bind(store),
-		clear: store.clear.bind(store),
-	};
-	const cacheableRequest = new CacheableRequest(request, cache);
+	const cacheableRequest = new CacheableRequest(request, new Map());
+	const set = vi.spyOn(cacheableRequest.cache, "set");
 	const cacheableRequestHelper = promisify(cacheableRequest.request());
 	const options = {
 		...parseWithWhatwg(s.url + endpoint),
@@ -558,6 +526,8 @@ test("Setting opts.maxTtl when opts.strictTtl is true will use opts.maxTtl if it
 		maxTtl: 1000,
 	};
 	await cacheableRequestHelper(options);
+	expect(set).toHaveBeenCalledTimes(1);
+	expect(set.mock.calls[0][2]).toBe(1000);
 });
 test("Setting opts.maxTtl when opts.strictTtl is true will use remote TTL if it's smaller", async () => {
 	expect.assertions(1);
@@ -771,8 +741,7 @@ test("decompresses cached responses", async () => {
 	const cacheableRequestHelper = promisify(cacheableRequest.request());
 	const response: any = await cacheableRequestHelper(s.url + endpoint);
 	expect(response.statusCode).toBe(200);
-	const iterator = cache.values();
-	const { value } = JSON.parse(iterator.next().value);
+	const value = await cacheableRequest.cache.get(`GET:${s.url}${endpoint}`);
 	expect(value.body).toBe('{"foo":"bar"}');
 });
 
@@ -789,9 +758,8 @@ test("cache status message", async () => {
 		return value;
 	});
 	const response: any = await cacheableRequestHelper(s.url + endpoint);
-	const expectedCacheKey = `cacheable-request:GET:${s.url}/etag`;
-	const cacheValue = JSON.parse(await cache.get(expectedCacheKey));
-	expect(cacheValue.value.statusMessage).toBe("OK");
+	const cacheValue = await cacheableRequest.cache.get(`GET:${s.url}/etag`);
+	expect(cacheValue.statusMessage).toBe("OK");
 	expect(response.statusCode).toBe(200);
 	cacheableRequest.removeHook(onResponse);
 });
@@ -802,9 +770,8 @@ test("do not cache status message", async () => {
 	const cacheableRequest = new CacheableRequest(request, cache);
 	const cacheableRequestHelper = promisify(cacheableRequest.request());
 	const response: any = await cacheableRequestHelper(s.url + endpoint);
-	const expectedCacheKey = `cacheable-request:GET:${s.url}/etag`;
-	const cacheValue = JSON.parse(await cache.get(expectedCacheKey));
-	expect(cacheValue.value.statusMessage).toBeUndefined();
+	const cacheValue = await cacheableRequest.cache.get(`GET:${s.url}/etag`);
+	expect(cacheValue.statusMessage).toBeUndefined();
 	expect(response.statusCode).toBe(200);
 });
 test("socket within keepAlive Agent has been free'd after cache revalidation", async () => {

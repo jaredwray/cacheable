@@ -13,7 +13,7 @@
 	"exports": "./dist/index.js",
 	"types": "./dist/index.d.ts",
 	"engines": {
-		"node": ">=20"
+		"node": ">=22.19.0"
 	},
 	"scripts": {
 		"lint": "biome check --write --error-on-warnings",
@@ -46,7 +46,7 @@
 		"@types/http-cache-semantics": "^4.2.0",
 		"get-stream": "^9.0.1",
 		"http-cache-semantics": "^4.2.0",
-		"keyv": "^5.6.0",
+		"keyv": "^6.2.0",
 		"mimic-response": "^4.0.0",
 		"normalize-url": "^9.0.1",
 		"responselike": "^4.0.2"
@@ -57,6 +57,7 @@
 		"body-parser": "^2.4.0",
 		"delay": "^7.0.0",
 		"express": "^5.2.1",
+		"keyv-v5": "npm:keyv@^5.6.0",
 		"pify": "^6.1.0",
 		"tsup": "^8.5.1",
 		"typescript": "^7.0.2"

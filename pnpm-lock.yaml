@@ -297,8 +297,8 @@ importers:
         specifier: ^4.2.0
         version: 4.2.0
       keyv:
-        specifier: ^5.6.0
-        version: 5.6.0
+        specifier: ^6.2.0
+        version: 6.2.0
       mimic-response:
         specifier: ^4.0.0
         version: 4.0.0
@@ -324,6 +324,9 @@ importers:
       express:
         specifier: ^5.2.1
         version: 5.2.1(supports-color@10.2.2)
+      keyv-v5:
+        specifier: npm:keyv@^5.6.0
+        version: keyv@5.6.0
       pify:
         specifier: ^6.1.0
         version: 6.1.0

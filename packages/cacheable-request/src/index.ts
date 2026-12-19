@@ -7,7 +7,7 @@ import stream, { PassThrough as PassThroughStream } from "node:stream";
 import urlLib, { URL } from "node:url";
 import { getStreamAsBuffer } from "get-stream";
 import CachePolicy from "http-cache-semantics";
-import { Keyv } from "keyv";
+import { detectKeyv, detectKeyvStorage, Keyv } from "keyv";
 import mimicResponse from "mimic-response";
 import normalizeUrl from "normalize-url";
 import Response from "responselike";
@@ -25,19 +25,36 @@ import {
 type Function_ = (...arguments_: any[]) => any;
 
 class CacheableRequest {
-	cache: Keyv = new Keyv<any>({ namespace: "cacheable-request" });
+	cache: Keyv;
 	cacheRequest: RequestFn;
 	hooks: Map<string, Function_> = new Map<string, Function_>();
 	constructor(cacheRequest: RequestFn, cacheAdapter?: any) {
-		if (cacheAdapter) {
-			if (cacheAdapter instanceof Keyv) {
-				this.cache = cacheAdapter;
-			} else {
-				this.cache = new Keyv({
-					store: cacheAdapter,
-					namespace: "cacheable-request",
-				});
+		// A Keyv 6 instance from a different copy of the module is not an `instanceof Keyv`.
+		const keyv = detectKeyv(cacheAdapter);
+		if (keyv.compatible) {
+			this.cache = cacheAdapter;
+		} else {
+			// Only a Keyv instance has these three properties. A storage adapter does not.
+			const isOtherKeyv =
+				keyv.properties.hooks && keyv.properties.stats && cacheAdapter.store;
+			const isStore =
+				cacheAdapter?.capabilities?.expires === true ||
+				detectKeyvStorage(cacheAdapter).compatible;
+			if (cacheAdapter && (isOtherKeyv || !isStore)) {
+				throw new TypeError(
+					"The store is not compatible with Keyv 6. Use a Keyv 6 instance, a Keyv storage adapter, or a Map.",
+				);
 			}
+
+			this.cache = new Keyv<any>({
+				store: cacheAdapter || undefined,
+				namespace: "cacheable-request",
+			});
+			// Keyv 6 throws the error when it emits `error` and no listener exists. The
+			// storage adapter can emit `error` at any time, for example when a connection stops.
+			this.cache.on("error", () => {
+				/* do nothing */
+			});
 		}
 
 		this.request = this.request.bind(this);
@@ -103,6 +120,10 @@ class CacheableRequest {
 					key += `:${crypto.createHash("sha256").update(options.body).digest("hex")}`;
 				}
 			}
+
+			const cacheOperation = async <T>(
+				operation: (cache: Keyv) => Promise<T>,
+			): Promise<T> => runCacheOperation(this.cache, operation);
 
 			let revalidate: any = false;
 			let madeRequest = false;
@@ -226,7 +247,9 @@ class CacheableRequest {
 									}
 								}
 
-								await this.cache.set(key, value, ttl);
+								await cacheOperation(async (cache) =>
+									cache.set(key, value, ttl),
+								);
 								/* c8 ignore next -- @preserve */
 							} catch (error: any) {
 								/* c8 ignore next -- @preserve */
@@ -237,7 +260,7 @@ class CacheableRequest {
 					} else if (options_.cache && revalidate) {
 						(async () => {
 							try {
-								await this.cache.delete(key);
+								await cacheOperation(async (cache) => cache.delete(key));
 								/* c8 ignore next -- @preserve */
 							} catch (error: any) {
 								/* c8 ignore next -- @preserve */
@@ -268,7 +291,7 @@ class CacheableRequest {
 				const get = async (options_: any) => {
 					await Promise.resolve();
 					const cacheEntry = options_.cache
-						? await this.cache.get(key)
+						? await cacheOperation(async (cache) => cache.get(key))
 						: undefined;
 
 					if (cacheEntry === undefined && !options_.forceRefresh) {
@@ -303,7 +326,7 @@ class CacheableRequest {
 						Date.now() >= policy.timeToLive() &&
 						options_.forceRefresh
 					) {
-						await this.cache.delete(key);
+						await cacheOperation(async (cache) => cache.delete(key));
 						options_.headers = policy.revalidationHeaders(options_);
 						makeRequest(options_);
 					} else {
@@ -313,35 +336,50 @@ class CacheableRequest {
 					}
 				};
 
+				const cachek = this.cache;
+				const adapter: any =
+					typeof cachek.store.on === "function" ? cachek.store : undefined;
+				// Each request in progress gets an `error` event from the storage
+				// adapter, and the request continues. Keyv also emits `error` for a store
+				// operation that fails. That error does not go to the request.
 				const errorHandler = (error: Error) =>
 					ee.emit("error", new CacheError(error));
-				if (this.cache instanceof Keyv) {
-					const cachek = this.cache;
-					// Keyv's event manager wraps once() listeners, so removeListener()
-					// with the original function would never unregister them. Register
-					// with on() and remove the same reference on every termination path
-					// so the listener count stays bounded.
-					let pendingRequest: any;
-					const removeErrorHandler = () => {
-						cachek.removeListener("error", errorHandler);
-						pendingRequest?.removeListener("error", removeErrorHandler);
-						pendingRequest?.removeListener("abort", removeErrorHandler);
-						pendingRequest?.removeListener("close", removeErrorHandler);
-						pendingRequest = undefined;
-					};
+				// Keyv emits the `error` of the adapter again. Keyv throws the error if
+				// the Keyv instance has no `error` listener.
+				const keyvErrorHandler = () => {
+					/* do nothing */
+				};
 
-					cachek.on("error", errorHandler);
-					ee.on("error", removeErrorHandler);
-					ee.on("response", removeErrorHandler);
-					// Aborted or destroyed requests never emit "response", so clean up
-					// on the underlying request's termination events as well.
-					ee.on("request", (request_: any) => {
-						pendingRequest = request_;
-						request_.once("error", removeErrorHandler);
-						request_.once("abort", removeErrorHandler);
-						request_.once("close", removeErrorHandler);
-					});
+				// Remove the same reference on every termination path, so the
+				// listener count stays bounded.
+				let pendingRequest: any;
+				const removeErrorHandler = () => {
+					cachek.removeListener("error", keyvErrorHandler);
+					if (adapter) {
+						removeAdapterErrorHandler(adapter, errorHandler);
+					}
+
+					pendingRequest?.removeListener("error", removeErrorHandler);
+					pendingRequest?.removeListener("abort", removeErrorHandler);
+					pendingRequest?.removeListener("close", removeErrorHandler);
+					pendingRequest = undefined;
+				};
+
+				cachek.on("error", keyvErrorHandler);
+				if (adapter) {
+					addAdapterErrorHandler(adapter, errorHandler);
 				}
+
+				ee.on("error", removeErrorHandler);
+				ee.on("response", removeErrorHandler);
+				// Aborted or destroyed requests never emit "response", so clean up
+				// on the underlying request's termination events as well.
+				ee.on("request", (request_: any) => {
+					pendingRequest = request_;
+					request_.once("error", removeErrorHandler);
+					request_.once("abort", removeErrorHandler);
+					request_.once("close", removeErrorHandler);
+				});
 
 				try {
 					await get(options);
@@ -371,6 +409,69 @@ class CacheableRequest {
 	runHook = async (name: string, ...arguments_: any[]): Promise<CacheValue> =>
 		this.hooks.get(name)?.(...arguments_);
 }
+
+type AdapterErrorHandler = (error: Error) => void;
+
+type AdapterErrorRoute = {
+	handlers: Set<AdapterErrorHandler>;
+	onAdapterError: AdapterErrorHandler;
+};
+
+// A storage adapter has one route while it has requests in progress. Thus the
+// adapter has one `error` listener, and not one listener for each request.
+const adapterErrorRoutes = new WeakMap<object, AdapterErrorRoute>();
+
+const addAdapterErrorHandler = (adapter: any, handler: AdapterErrorHandler) => {
+	let route = adapterErrorRoutes.get(adapter);
+	if (!route) {
+		const handlers = new Set<AdapterErrorHandler>();
+		route = {
+			handlers,
+			onAdapterError(error: Error) {
+				for (const handler_ of [...handlers]) {
+					handler_(error);
+				}
+			},
+		};
+		adapterErrorRoutes.set(adapter, route);
+		adapter.on("error", route.onAdapterError);
+	}
+
+	route.handlers.add(handler);
+};
+
+const removeAdapterErrorHandler = (
+	adapter: any,
+	handler: AdapterErrorHandler,
+) => {
+	const route = adapterErrorRoutes.get(adapter);
+	if (!route?.handlers.delete(handler) || route.handlers.size > 0) {
+		return;
+	}
+
+	adapterErrorRoutes.delete(adapter);
+	adapter.removeListener("error", route.onAdapterError);
+};
+
+// Keyv 6 rejects when a store operation fails and the Keyv instance has no `error` listener.
+// With a listener, Keyv emits `error` and gives `undefined` or `false`.
+// This function adds a listener for the time of the operation. Thus a store failure does
+// not stop the request, and the result does not change with the other listeners.
+const runCacheOperation = async <T>(
+	cache: Keyv,
+	operation: (cache: Keyv) => Promise<T>,
+): Promise<T> => {
+	const errorListener = () => {
+		/* do nothing */
+	};
+
+	cache.on("error", errorListener);
+	try {
+		return await operation(cache);
+	} finally {
+		cache.removeListener("error", errorListener);
+	}
+};
 
 const entries = Object.entries as <T>(
 	object: T,
