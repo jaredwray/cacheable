@@ -1,3 +1,5 @@
+import v8 from "node:v8";
+import vm from "node:vm";
 import { createWrapKey, HashAlgorithm, sleep } from "@cacheable/utils";
 import { faker } from "@faker-js/faker";
 import { describe, expect, test } from "vitest";
@@ -775,6 +777,45 @@ describe("CacheableMemory LRU", async () => {
 		expect(cache.size).toBe(5);
 	});
 });
+describe("CacheableMemory LRU memory", () => {
+	// Get the garbage collector function. Node.js does not show it by default.
+	v8.setFlagsFromString("--expose-gc");
+	const collectGarbage = vm.runInNewContext("gc") as () => void;
+
+	test.each([
+		{ name: "clear()", reset: (cache: CacheableMemory) => cache.clear() },
+		{
+			name: "a storeHashSize change",
+			reset(cache: CacheableMemory) {
+				cache.storeHashSize = 4;
+			},
+		},
+	])(
+		"should release the other values after $name when a caller keeps a raw item",
+		async ({ reset }) => {
+			const cache = new CacheableMemory({ lruSize: 10, useClone: false });
+			// The value of "other" has no reference out of the cache.
+			const addOther = () => {
+				const value = { data: "other" };
+				cache.set("other", value);
+				return new WeakRef(value);
+			};
+
+			cache.set("kept", "value");
+			const other = addOther();
+			cache.set("newest", "value");
+			const raw = cache.getRaw("kept");
+
+			reset(cache);
+			// A WeakRef holds its target until the current job ends.
+			await sleep(1);
+			collectGarbage();
+			expect(raw?.value).toBe("value");
+			expect(other.deref()).toBeUndefined();
+		},
+	);
+});
+
 describe("CacheableMemory checkInterval", () => {
 	test("should be able to set the value", () => {
 		const cache = new CacheableMemory({ checkInterval: 1000 });

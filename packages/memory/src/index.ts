@@ -132,7 +132,7 @@ function timeToMilliseconds(time: number | string): number {
 }
 
 export class CacheableMemory extends Hookified {
-	private _lru = new LruList();
+	private readonly _lru = new LruList();
 	private _storeHashSize = defaultStoreHashSize;
 	private _storeHashAlgorithm:
 		| HashAlgorithm
@@ -411,7 +411,7 @@ export class CacheableMemory extends Hookified {
 	}
 
 	/**
-	 * Gets the store
+	 * Gets the store. A write to a `Map` of the store does not change the LRU list or the stats.
 	 * @returns {Array<Map<string, CacheableStoreItem>>} - The store
 	 */
 	public get store(): Array<Map<string, CacheableStoreItem>> {
@@ -655,7 +655,8 @@ export class CacheableMemory extends Hookified {
 	}
 
 	/**
-	 * Get the store based on the key (internal use)
+	 * Get the store based on the key (internal use). A write to this `Map` does not change the LRU list
+	 * or the stats.
 	 * @param {string} key - The key to get the store
 	 * @returns {CacheableHashStore} - The store
 	 */
@@ -793,7 +794,9 @@ export class CacheableMemory extends Hookified {
 	 */
 	private resetStore(): void {
 		this._store = this.createStore();
-		this._lru = new LruList();
+		// Remove the links between the items. A caller can keep an item from `getRaw()` or `items`.
+		// Without this step, that item keeps all the other items in memory.
+		this._lru.clear();
 		if (this._stats.enabled) {
 			this._stats.resetStoreValues();
 		}
