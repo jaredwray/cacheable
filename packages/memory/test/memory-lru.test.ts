@@ -1,126 +1,174 @@
 import { describe, expect, test } from "vitest";
-import { DoublyLinkedList } from "../src/memory-lru.js";
+import { LruItem, LruList } from "../src/memory-lru.js";
 
-describe("DoublyLinkedList", () => {
-	describe("remove()", () => {
-		test("should return false when removing non-existent node", () => {
-			const list = new DoublyLinkedList<string>();
-			expect(list.remove("nonexistent")).toBe(false);
+/**
+ * Remove the items from the oldest to the newest and give their keys.
+ * @param list The list to empty.
+ */
+function drain(list: LruList): string[] {
+	const keys: string[] = [];
+	let item = list.oldest;
+	while (item !== undefined) {
+		keys.push(item.key);
+		list.remove(item);
+		item = list.oldest;
+	}
+
+	return keys;
+}
+
+describe("LruList", () => {
+	test("should have no oldest item when it is empty", () => {
+		const list = new LruList();
+		expect(list.size).toBe(0);
+		expect(list.oldest).toBeUndefined();
+	});
+
+	test("should keep the items in the sequence of the add calls", () => {
+		const list = new LruList();
+		list.add(new LruItem("a", 1));
+		list.add(new LruItem("b", 2));
+		list.add(new LruItem("c", 3));
+		expect(list.size).toBe(3);
+		expect(drain(list)).toEqual(["a", "b", "c"]);
+		expect(list.size).toBe(0);
+	});
+
+	describe("touch()", () => {
+		test("should make the oldest item the newest item", () => {
+			const list = new LruList();
+			const a = new LruItem("a", 1);
+			list.add(a);
+			list.add(new LruItem("b", 2));
+			list.add(new LruItem("c", 3));
+
+			list.touch(a);
+			expect(list.size).toBe(3);
+			expect(drain(list)).toEqual(["b", "c", "a"]);
 		});
 
-		test("should remove single node", () => {
-			const list = new DoublyLinkedList<string>();
-			list.addToFront("a");
+		test("should make a middle item the newest item", () => {
+			const list = new LruList();
+			const b = new LruItem("b", 2);
+			list.add(new LruItem("a", 1));
+			list.add(b);
+			list.add(new LruItem("c", 3));
+
+			list.touch(b);
+			expect(drain(list)).toEqual(["a", "c", "b"]);
+		});
+
+		test("should keep the sequence when the item is the newest item", () => {
+			const list = new LruList();
+			const b = new LruItem("b", 2);
+			list.add(new LruItem("a", 1));
+			list.add(b);
+
+			list.touch(b);
+			expect(drain(list)).toEqual(["a", "b"]);
+		});
+
+		test("should not add an item that is not in the list", () => {
+			const list = new LruList();
+			list.add(new LruItem("a", 1));
+
+			list.touch(new LruItem("b", 2));
+			list.touch({ key: "c", value: 3 });
 			expect(list.size).toBe(1);
-			expect(list.remove("a")).toBe(true);
+			expect(drain(list)).toEqual(["a"]);
+		});
+	});
+
+	describe("remove()", () => {
+		test("should remove the only item", () => {
+			const list = new LruList();
+			const a = new LruItem("a", 1);
+			list.add(a);
+
+			expect(list.remove(a)).toBe(true);
 			expect(list.size).toBe(0);
-			expect(list.getOldest()).toBeUndefined();
+			expect(list.oldest).toBeUndefined();
 		});
 
-		test("should remove head node", () => {
-			const list = new DoublyLinkedList<string>();
-			list.addToFront("c");
-			list.addToFront("b");
-			list.addToFront("a"); // a is head
+		test.each([
+			{ name: "the oldest item", key: "a", remaining: ["b", "c"] },
+			{ name: "a middle item", key: "b", remaining: ["a", "c"] },
+			{ name: "the newest item", key: "c", remaining: ["a", "b"] },
+		])("should remove $name", ({ key, remaining }) => {
+			const list = new LruList();
+			const items = new Map<string, LruItem>();
+			for (const itemKey of ["a", "b", "c"]) {
+				const item = new LruItem(itemKey, itemKey);
+				items.set(itemKey, item);
+				list.add(item);
+			}
 
-			expect(list.remove("a")).toBe(true);
+			expect(list.remove(items.get(key) as LruItem)).toBe(true);
 			expect(list.size).toBe(2);
-			expect(list.getOldest()).toBe("c");
+			expect(drain(list)).toEqual(remaining);
 		});
 
-		test("should remove tail node", () => {
-			const list = new DoublyLinkedList<string>();
-			list.addToFront("c"); // c is tail
-			list.addToFront("b");
-			list.addToFront("a");
+		test("should return false for an item that is not in the list", () => {
+			const list = new LruList();
+			const a = new LruItem("a", 1);
+			list.add(a);
+			expect(list.remove(a)).toBe(true);
 
-			expect(list.remove("c")).toBe(true);
-			expect(list.size).toBe(2);
-			expect(list.getOldest()).toBe("b");
-		});
-
-		test("should remove middle node", () => {
-			const list = new DoublyLinkedList<string>();
-			list.addToFront("c");
-			list.addToFront("b"); // middle
-			list.addToFront("a");
-
-			expect(list.remove("b")).toBe(true);
-			expect(list.size).toBe(2);
-			expect(list.getOldest()).toBe("c");
-		});
-
-		test("should be idempotent - removing same value twice", () => {
-			const list = new DoublyLinkedList<string>();
-			list.addToFront("a");
-
-			expect(list.remove("a")).toBe(true);
-			expect(list.remove("a")).toBe(false);
-			expect(list.size).toBe(0);
-		});
-
-		test("should maintain list integrity after multiple removes", () => {
-			const list = new DoublyLinkedList<string>();
-			list.addToFront("e");
-			list.addToFront("d");
-			list.addToFront("c");
-			list.addToFront("b");
-			list.addToFront("a");
-
-			// Remove middle
-			expect(list.remove("c")).toBe(true);
-			expect(list.size).toBe(4);
-
-			// Remove head
-			expect(list.remove("a")).toBe(true);
-			expect(list.size).toBe(3);
-
-			// Remove tail
-			expect(list.remove("e")).toBe(true);
-			expect(list.size).toBe(2);
-
-			// Verify remaining nodes
-			expect(list.getOldest()).toBe("d");
-			expect(list.removeOldest()).toBe("d");
-			expect(list.getOldest()).toBe("b");
-		});
-
-		test("should clear new head prev pointer after removing head", () => {
-			const list = new DoublyLinkedList<string>();
-			list.addToFront("c");
-			list.addToFront("b");
-			list.addToFront("a"); // a is head
-
-			// Remove head
-			list.remove("a");
-
-			// moveToFront should work correctly without stale references
-			list.moveToFront("c");
-			expect(list.size).toBe(2);
-
-			// Verify list still works by removing oldest
-			expect(list.removeOldest()).toBe("b");
-			expect(list.removeOldest()).toBe("c");
+			// The item is not in the list now.
+			expect(list.remove(a)).toBe(false);
+			expect(list.remove(new LruItem("b", 2))).toBe(false);
+			expect(list.remove({ key: "c", value: 3 })).toBe(false);
 			expect(list.size).toBe(0);
 		});
 
-		test("should clear new tail next pointer after removing tail", () => {
-			const list = new DoublyLinkedList<string>();
-			list.addToFront("c"); // c is tail
-			list.addToFront("b");
-			list.addToFront("a");
+		test("should let the item go into a list again", () => {
+			const list = new LruList();
+			const a = new LruItem("a", 1);
+			list.add(a);
+			list.add(new LruItem("b", 2));
+			list.remove(a);
 
-			// Remove tail
-			list.remove("c");
+			list.add(a);
+			expect(drain(list)).toEqual(["b", "a"]);
+		});
+	});
 
-			// Add new item and verify list integrity
-			list.addToFront("d");
-			expect(list.size).toBe(3);
+	describe("clear()", () => {
+		test("should remove all items", () => {
+			const list = new LruList();
+			const a = new LruItem("a", 1);
+			const b = new LruItem("b", 2);
+			list.add(a);
+			list.add(b);
 
-			// Verify oldest is now b (the new tail)
-			expect(list.getOldest()).toBe("b");
-			expect(list.removeOldest()).toBe("b");
-			expect(list.getOldest()).toBe("a");
+			list.clear();
+			expect(list.size).toBe(0);
+			expect(list.oldest).toBeUndefined();
+			// The items are not in the list. A touch must not put them back.
+			list.touch(a);
+			expect(list.remove(b)).toBe(false);
+			expect(list.oldest).toBeUndefined();
+		});
+	});
+});
+
+describe("LruItem", () => {
+	test("should show only the key, the value, and the expiry time", () => {
+		const list = new LruList();
+		const a = new LruItem("a", { count: 1 }, 1000);
+		list.add(a);
+		list.add(new LruItem("b", 2));
+
+		expect(Object.keys(a)).toEqual(["key", "value", "expires"]);
+		expect(JSON.parse(JSON.stringify(a))).toEqual({
+			key: "a",
+			value: { count: 1 },
+			expires: 1000,
+		});
+		expect(structuredClone(a)).toEqual({
+			key: "a",
+			value: { count: 1 },
+			expires: 1000,
 		});
 	});
 });

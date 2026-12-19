@@ -32,7 +32,7 @@
 		"lint": "biome check --write --error-on-warnings",
 		"test": "pnpm lint && vitest run --coverage",
 		"test:ci": "biome check --error-on-warnings && vitest run --coverage",
-		"benchmark": "pnpm --filter @cacheable/benchmark build 1>&2 && pnpm build 1>&2 && node ./benchmark/index.ts",
+		"benchmark": "pnpm --filter @cacheable/utils --filter @cacheable/benchmark build 1>&2 && pnpm build 1>&2 && node ./benchmark/index.ts",
 		"clean": "rimraf ./dist ./coverage ./node_modules"
 	},
 	"devDependencies": {

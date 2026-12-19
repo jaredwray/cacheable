@@ -10,12 +10,11 @@ import {
 	hashToNumberSync,
 	Stats,
 	shorthandToMilliseconds,
-	shorthandToTime,
 	type WrapFunctionOptions,
 	wrapSync,
 } from "@cacheable/utils";
 import { Hookified } from "hookified";
-import { DoublyLinkedList } from "./memory-lru.js";
+import { LruItem, LruList } from "./memory-lru.js";
 
 /**
  * Lifecycle hooks fired by {@link CacheableMemory}. Register handlers with the inherited
@@ -55,7 +54,7 @@ export type StoreHashAlgorithmFunction = (
  * @property {boolean} [useClone] - If true, it will clone the value before returning it. If false, it will return the value directly. Default is true.
  * @property {number} [lruSize] - The size of the LRU cache. If set to 0, it will not use LRU cache. Default is 0. If you are using LRU then the limit is based on Map() size 17mm.
  * @property {number} [checkInterval] - The interval to check for expired items. If set to 0, it will not check for expired items. Default is 0.
- * @property {number} [storeHashSize] - The number of how many Map stores we have for the hash. Default is 10.
+ * @property {number} [storeHashSize] - The number of Map stores. Default is 1. With 2 or more stores, the cache calculates a hash for each key to select the store.
  * @property {boolean} [stats] - If true, it will track statistics such as hits, misses, gets, sets, and deletes for this
  * instance. Statistics are accessible via the `stats` property. Default is `false`.
  */
@@ -102,19 +101,43 @@ export type CacheableMemoryAfterGetManyItem<T = unknown> = {
 	result: Array<T | undefined>;
 };
 
-export const defaultStoreHashSize = 16; // Default is 16
+export const defaultStoreHashSize = 1; // Default is 1. One Map store needs no hash for a key.
 export const maximumMapSize = 16_777_216; // Maximum size of a Map is 16,777,216 (2^24) due to the way JavaScript handles memory allocation
 
+// The parse of a time string is slow. The cache keeps the results for the strings that it gets.
+const parsedTimeLimit = 100;
+const parsedTimes = new Map<string, number>();
+
+/**
+ * Converts a time to milliseconds. The time is a number of milliseconds or a string such as `1h`.
+ * @param {number|string} time - The time
+ * @returns {number} - The time in milliseconds
+ */
+function timeToMilliseconds(time: number | string): number {
+	if (typeof time === "number") {
+		return time;
+	}
+
+	let milliseconds = parsedTimes.get(time);
+	if (milliseconds === undefined) {
+		milliseconds = shorthandToMilliseconds(time) as number;
+		if (parsedTimes.size >= parsedTimeLimit) {
+			parsedTimes.clear();
+		}
+
+		parsedTimes.set(time, milliseconds);
+	}
+
+	return milliseconds;
+}
+
 export class CacheableMemory extends Hookified {
-	private _lru = new DoublyLinkedList<string>();
+	private readonly _lru = new LruList();
 	private _storeHashSize = defaultStoreHashSize;
 	private _storeHashAlgorithm:
 		| HashAlgorithm
 		| ((key: string, storeHashSize: number) => number) = HashAlgorithm.DJB2; // Default is djb2Hash
-	private _store = Array.from(
-		{ length: this._storeHashSize },
-		() => new Map<string, CacheableStoreItem>(),
-	);
+	private _store: Array<Map<string, CacheableStoreItem>>;
 	private _ttl: number | string | undefined; // Turned off by default
 	private _maxTtl: number | string | undefined; // Turned off by default
 	private _useClone = true; // Turned on by default
@@ -171,10 +194,7 @@ export class CacheableMemory extends Hookified {
 			this._storeHashAlgorithm = options.storeHashAlgorithm;
 		}
 
-		this._store = Array.from(
-			{ length: this._storeHashSize },
-			() => new Map<string, CacheableStoreItem>(),
-		);
+		this._store = this.createStore();
 
 		this.startIntervalCheck();
 	}
@@ -255,7 +275,7 @@ export class CacheableMemory extends Hookified {
 		this._lruSize = value;
 
 		if (this._lruSize === 0) {
-			this._lru = new DoublyLinkedList<string>(); // Reset the LRU cache
+			this._lru.clear(); // The items stay in the cache. The cache does not evict them.
 			return;
 		}
 
@@ -310,12 +330,13 @@ export class CacheableMemory extends Hookified {
 	}
 
 	/**
-	 * Sets the number of hash stores. This will recreate the store and all data will be cleared
+	 * Sets the number of hash stores. This will recreate the store and all data will be cleared.
+	 * A value that is not more than 0 has no effect.
 	 * @param {number} value - The number of hash stores
 	 */
 	public set storeHashSize(value: number) {
-		if (value === this._storeHashSize) {
-			return; // No need to recreate the store if the size is the same
+		if (value === this._storeHashSize || !(value > 0)) {
+			return; // No need to recreate the store if the size is the same or not valid
 		}
 
 		this._storeHashSize = value;
@@ -352,12 +373,11 @@ export class CacheableMemory extends Hookified {
 	public get keys(): IterableIterator<string> {
 		const keys: string[] = [];
 		for (const store of this._store) {
-			for (const key of store.keys()) {
-				const item = store.get(key);
-				if (item && this.hasExpired(item)) {
+			for (const [key, item] of store) {
+				if (this.hasExpired(item)) {
 					this.recordExpiration(item);
 					store.delete(key);
-					this.lruRemove(key);
+					this._lru.remove(item);
 					continue;
 				}
 
@@ -379,7 +399,7 @@ export class CacheableMemory extends Hookified {
 				if (this.hasExpired(item)) {
 					this.recordExpiration(item);
 					store.delete(item.key);
-					this.lruRemove(item.key);
+					this._lru.remove(item);
 					continue;
 				}
 
@@ -391,7 +411,7 @@ export class CacheableMemory extends Hookified {
 	}
 
 	/**
-	 * Gets the store
+	 * Gets the store. A write to a `Map` of the store does not change the LRU list or the stats.
 	 * @returns {Array<Map<string, CacheableStoreItem>>} - The store
 	 */
 	public get store(): Array<Map<string, CacheableStoreItem>> {
@@ -404,35 +424,31 @@ export class CacheableMemory extends Hookified {
 	 * @returns {T | undefined} - The value of the key
 	 */
 	public get<T>(key: string): T | undefined {
-		this.hookSync(CacheableMemoryHooks.BEFORE_GET, key);
-		const store = this.getStore(key);
-		const item = store.get(key);
-		if (!item) {
+		const hooked = this.hasHooks();
+		if (hooked) {
+			this.hookSync(CacheableMemoryHooks.BEFORE_GET, key);
+		}
+
+		const item = this.lookup(key);
+		if (item === undefined) {
 			this.recordRead(false);
-			this.hookSync(CacheableMemoryHooks.AFTER_GET, { key, result: undefined });
+			if (hooked) {
+				this.hookSync(CacheableMemoryHooks.AFTER_GET, {
+					key,
+					result: undefined,
+				});
+			}
+
 			return undefined;
 		}
 
-		if (item.expires && Date.now() > item.expires) {
-			this.recordExpiration(item);
-			store.delete(key);
-			this.lruRemove(key);
-			this.recordRead(false);
-			this.hookSync(CacheableMemoryHooks.AFTER_GET, { key, result: undefined });
-			return undefined;
-		}
-
-		this.lruMoveToFront(key);
-
-		let result: T;
-		if (!this._useClone) {
-			result = item.value as T;
-		} else {
-			result = this.clone(item.value) as T;
-		}
+		const result: T = this._useClone ? this.clone(item.value) : item.value;
 
 		this.recordRead(true);
-		this.hookSync(CacheableMemoryHooks.AFTER_GET, { key, result });
+		if (hooked) {
+			this.hookSync(CacheableMemoryHooks.AFTER_GET, { key, result });
+		}
+
 		return result;
 	}
 
@@ -458,23 +474,8 @@ export class CacheableMemory extends Hookified {
 	 * @returns {CacheableStoreItem | undefined} - The raw value of the key
 	 */
 	public getRaw(key: string): CacheableStoreItem | undefined {
-		const store = this.getStore(key);
-		const item = store.get(key);
-		if (!item) {
-			this.recordRead(false);
-			return undefined;
-		}
-
-		if (item.expires && Date.now() > item.expires) {
-			this.recordExpiration(item);
-			store.delete(key);
-			this.lruRemove(key);
-			this.recordRead(false);
-			return undefined;
-		}
-
-		this.lruMoveToFront(key);
-		this.recordRead(true);
+		const item = this.lookup(key);
+		this.recordRead(item !== undefined);
 		return item;
 	}
 
@@ -508,79 +509,15 @@ export class CacheableMemory extends Hookified {
 		value: any,
 		ttl?: number | string | SetOptions,
 	): void {
-		const hookItem = { key, value, ttl };
-		this.hookSync(CacheableMemoryHooks.BEFORE_SET, hookItem);
-
-		const store = this.getStore(hookItem.key);
-		// biome-ignore lint/suspicious/noImplicitAnyLet: allowed
-		let expires;
-		const effectiveTtl = hookItem.ttl;
-		if (effectiveTtl !== undefined || this._ttl !== undefined) {
-			if (typeof effectiveTtl === "object") {
-				if (effectiveTtl.expire) {
-					expires =
-						typeof effectiveTtl.expire === "number"
-							? effectiveTtl.expire
-							: effectiveTtl.expire.getTime();
-				}
-
-				if (effectiveTtl.ttl) {
-					const finalTtl = this.ttlToExpires(effectiveTtl.ttl);
-					if (finalTtl !== undefined) {
-						expires = finalTtl;
-					}
-				}
-			} else {
-				const finalTtl = this.ttlToExpires(effectiveTtl ?? this._ttl);
-				if (finalTtl !== undefined) {
-					expires = finalTtl;
-				}
-			}
+		if (this.hasHooks()) {
+			const hookItem = { key, value, ttl };
+			this.hookSync(CacheableMemoryHooks.BEFORE_SET, hookItem);
+			this.write(hookItem.key, hookItem.value, hookItem.ttl);
+			this.hookSync(CacheableMemoryHooks.AFTER_SET, hookItem);
+			return;
 		}
 
-		if (this._maxTtl !== undefined) {
-			const maxExpires = shorthandToTime(this._maxTtl);
-			if (expires === undefined) {
-				expires = maxExpires;
-			} else if (expires > maxExpires) {
-				expires = maxExpires;
-			}
-		}
-
-		if (this._lruSize > 0) {
-			if (store.has(hookItem.key)) {
-				this.lruMoveToFront(hookItem.key);
-			} else {
-				this.lruAddToFront(hookItem.key);
-				if (this._lru.size > this._lruSize) {
-					const oldestKey = this._lru.getOldest();
-					/* v8 ignore next -- @preserve */
-					if (oldestKey) {
-						this._lru.removeOldest();
-						this.delete(oldestKey);
-					}
-				}
-			}
-		}
-
-		if (this._stats.enabled) {
-			const existing = store.get(hookItem.key);
-			if (existing) {
-				// Overwrite: the key is already counted, so only swap the value size
-				this._stats.decreaseVSize(existing.value);
-			} else {
-				this._stats.incrementKSize(hookItem.key);
-				this._stats.incrementCount();
-			}
-
-			this._stats.incrementVSize(hookItem.value);
-			this._stats.incrementSets();
-		}
-
-		const item = { key: hookItem.key, value: hookItem.value, expires };
-		store.set(hookItem.key, item);
-
-		this.hookSync(CacheableMemoryHooks.AFTER_SET, hookItem);
+		this.write(key, value, ttl);
 	}
 
 	/**
@@ -603,7 +540,15 @@ export class CacheableMemory extends Hookified {
 	 * @returns {boolean} - If true, the key exists. If false, the key does not exist.
 	 */
 	public has(key: string): boolean {
-		return this.get(key) !== undefined;
+		if (this.hasHooks()) {
+			// The get hooks must see this read.
+			return this.get(key) !== undefined;
+		}
+
+		// No hook is registered. Thus the cache does not need a clone of the value.
+		const item = this.lookup(key);
+		this.recordRead(item !== undefined);
+		return item !== undefined && item.value !== undefined;
 	}
 
 	/**
@@ -614,7 +559,7 @@ export class CacheableMemory extends Hookified {
 	public hasMany(keys: string[]): boolean[] {
 		const result: boolean[] = [];
 		for (const key of keys) {
-			result.push(this.get(key) !== undefined);
+			result.push(this.has(key));
 		}
 
 		return result;
@@ -656,21 +601,29 @@ export class CacheableMemory extends Hookified {
 	 * @returns {void}
 	 */
 	public delete(key: string): void {
-		this.hookSync(CacheableMemoryHooks.BEFORE_DELETE, key);
+		const hooked = this.hasHooks();
+		if (hooked) {
+			this.hookSync(CacheableMemoryHooks.BEFORE_DELETE, key);
+		}
+
 		const store = this.getStore(key);
-		if (this._stats.enabled) {
+		if (this._lruSize > 0 || this._stats.enabled) {
 			const item = store.get(key);
-			if (item) {
-				this._stats.decreaseKSize(key);
-				this._stats.decreaseVSize(item.value);
-				this._stats.decreaseCount();
-				this._stats.incrementDeletes();
+			if (item !== undefined) {
+				this._lru.remove(item);
+				if (this._stats.enabled) {
+					this._stats.decreaseKSize(key);
+					this._stats.decreaseVSize(item.value);
+					this._stats.decreaseCount();
+					this._stats.incrementDeletes();
+				}
 			}
 		}
 
 		store.delete(key);
-		this.lruRemove(key);
-		this.hookSync(CacheableMemoryHooks.AFTER_DELETE, key);
+		if (hooked) {
+			this.hookSync(CacheableMemoryHooks.AFTER_DELETE, key);
+		}
 	}
 
 	/**
@@ -702,7 +655,8 @@ export class CacheableMemory extends Hookified {
 	}
 
 	/**
-	 * Get the store based on the key (internal use)
+	 * Get the store based on the key (internal use). A write to this `Map` does not change the LRU list
+	 * or the stats.
 	 * @param {string} key - The key to get the store
 	 * @returns {CacheableHashStore} - The store
 	 */
@@ -727,6 +681,16 @@ export class CacheableMemory extends Hookified {
 		// If we have a function, we call it with the store hash size
 		if (typeof this._storeHashAlgorithm === "function") {
 			return this._storeHashAlgorithm(key, this._storeHashSize);
+		}
+
+		// The default algorithm. This loop is much faster than a call to the hash library.
+		if (this._storeHashAlgorithm === HashAlgorithm.DJB2) {
+			let hash = 5381;
+			for (let index = 0; index < key.length; index++) {
+				hash = (Math.imul(hash, 33) + key.charCodeAt(index)) | 0;
+			}
+
+			return (hash >>> 0) % this._store.length;
 		}
 
 		const storeHashSize = this._storeHashSize - 1;
@@ -754,16 +718,27 @@ export class CacheableMemory extends Hookified {
 	}
 
 	/**
-	 * Add to the front of the LRU cache. This is for internal use
+	 * Make the key the most recently used key of the LRU cache. If the LRU cache does not have the key,
+	 * this function adds the key. A key that is not in the cache has no effect. This is for internal use
 	 * @param {string} key - The key to add to the front
 	 * @returns {void}
 	 */
 	public lruAddToFront(key: string): void {
-		if (this._lruSize === 0) {
+		if (this._lruSize <= 0) {
 			return;
 		}
 
-		this._lru.addToFront(key);
+		const store = this.getStore(key);
+		const existing = store.get(key);
+		if (existing === undefined) {
+			return;
+		}
+
+		this._lru.remove(existing);
+		const item = new LruItem(existing.key, existing.value, existing.expires);
+		this._lru.add(item);
+		store.set(key, item);
+		this.lruResize();
 	}
 
 	/**
@@ -772,24 +747,23 @@ export class CacheableMemory extends Hookified {
 	 * @returns {void}
 	 */
 	public lruMoveToFront(key: string): void {
-		if (this._lruSize === 0) {
-			return;
+		const item = this.getStore(key).get(key);
+		if (item !== undefined) {
+			this._lru.touch(item);
 		}
-
-		this._lru.moveToFront(key);
 	}
 
 	/**
-	 * Remove a key from the LRU cache. This is for internal use
+	 * Remove a key from the LRU cache. The key stays in the cache, and the cache does not evict it.
+	 * This is for internal use
 	 * @param {string} key - The key to remove
 	 * @returns {void}
 	 */
 	public lruRemove(key: string): void {
-		if (this._lruSize === 0) {
-			return;
+		const item = this.getStore(key).get(key);
+		if (item !== undefined) {
+			this._lru.remove(item);
 		}
-
-		this._lru.remove(key);
 	}
 
 	/**
@@ -797,14 +771,20 @@ export class CacheableMemory extends Hookified {
 	 * @returns {void}
 	 */
 	public lruResize(): void {
-		while (this._lru.size > this._lruSize) {
-			const oldestKey = this._lru.getOldest();
-			/* v8 ignore next -- @preserve */
-			if (oldestKey) {
-				this._lru.removeOldest();
-				this.delete(oldestKey);
-			}
+		while (this._lru.size > Math.max(this._lruSize, 0)) {
+			this.evictOldest();
 		}
+	}
+
+	/**
+	 * Makes the Map stores.
+	 * @returns {Array<Map<string, CacheableStoreItem>>} - The empty stores
+	 */
+	private createStore(): Array<Map<string, CacheableStoreItem>> {
+		return Array.from(
+			{ length: this._storeHashSize },
+			() => new Map<string, CacheableStoreItem>(),
+		);
 	}
 
 	/**
@@ -813,11 +793,10 @@ export class CacheableMemory extends Hookified {
 	 * @returns {void}
 	 */
 	private resetStore(): void {
-		this._store = Array.from(
-			{ length: this._storeHashSize },
-			() => new Map<string, CacheableStoreItem>(),
-		);
-		this._lru = new DoublyLinkedList<string>();
+		this._store = this.createStore();
+		// Remove the links between the items. A caller can keep an item from `getRaw()` or `items`.
+		// Without this step, that item keeps all the other items in memory.
+		this._lru.clear();
 		if (this._stats.enabled) {
 			this._stats.resetStoreValues();
 		}
@@ -833,7 +812,7 @@ export class CacheableMemory extends Hookified {
 				if (item.expires && Date.now() > item.expires) {
 					this.recordExpiration(item);
 					store.delete(item.key);
-					this.lruRemove(item.key);
+					this._lru.remove(item);
 				}
 			}
 		}
@@ -922,6 +901,115 @@ export class CacheableMemory extends Hookified {
 	}
 
 	/**
+	 * Tells if a hook call can have an effect. A hook call has no effect when no handler is
+	 * registered and no hook is deprecated. The cache then does not make the hook call.
+	 * @returns {boolean} - `true` if the cache must make the hook calls
+	 */
+	private hasHooks(): boolean {
+		return this.hooks.size > 0 || this.deprecatedHooks.size > 0;
+	}
+
+	/**
+	 * Finds the item of a key for a read. This function removes an expired item.
+	 * A read makes the item the most recently used item of the LRU cache.
+	 * @param {string} key - The key to find
+	 * @returns {CacheableStoreItem | undefined} - The item, or undefined if it is missing or expired
+	 */
+	private lookup(key: string): CacheableStoreItem | undefined {
+		const store = this.getStore(key);
+		const item = store.get(key);
+		if (item === undefined) {
+			return undefined;
+		}
+
+		if (item.expires && Date.now() > item.expires) {
+			this.recordExpiration(item);
+			store.delete(key);
+			this._lru.remove(item);
+			return undefined;
+		}
+
+		if (this._lruSize > 0) {
+			this._lru.touch(item);
+		}
+
+		return item;
+	}
+
+	/**
+	 * Writes a value to the store. This function does not call the set hooks.
+	 * @param {string} key - The key to set the value
+	 * @param {any} value - The value to set
+	 * @param {number|string|SetOptions} [ttl] - The time-to-live of the value
+	 * @returns {void}
+	 */
+	private write(
+		key: string,
+		// biome-ignore lint/suspicious/noExplicitAny: type format
+		value: any,
+		ttl?: number | string | SetOptions,
+	): void {
+		const effectiveTtl = ttl ?? this._ttl;
+		const expires =
+			effectiveTtl === undefined && this._maxTtl === undefined
+				? undefined
+				: this.getExpires(effectiveTtl);
+
+		const store = this.getStore(key);
+		const useLru = this._lruSize > 0;
+		const existing = useLru || this._stats.enabled ? store.get(key) : undefined;
+
+		let item: CacheableStoreItem;
+		if (useLru) {
+			const lruItem = new LruItem(key, value, expires);
+			if (existing !== undefined) {
+				this._lru.remove(existing);
+			}
+
+			this._lru.add(lruItem);
+			if (this._lru.size > this._lruSize) {
+				this.evictOldest();
+			}
+
+			item = lruItem;
+		} else {
+			item = { key, value, expires };
+		}
+
+		if (this._stats.enabled) {
+			if (existing) {
+				// Overwrite: the key is already counted, so only swap the value size
+				this._stats.decreaseVSize(existing.value);
+			} else {
+				this._stats.incrementKSize(key);
+				this._stats.incrementCount();
+			}
+
+			this._stats.incrementVSize(value);
+			this._stats.incrementSets();
+		}
+
+		store.set(key, item);
+	}
+
+	/**
+	 * Deletes the least recently used item. The LRU list must have an item.
+	 * @returns {void}
+	 */
+	private evictOldest(): void {
+		const oldest = this._lru.oldest as LruItem;
+		// Remove the item from the list first. Then the list always becomes shorter.
+		this._lru.remove(oldest);
+		if (this.hasHooks() || this._stats.enabled) {
+			this.delete(oldest.key);
+			return;
+		}
+
+		// No hook and no stats need this delete. Thus the cache does not find the item again.
+		this.getStore(oldest.key).delete(oldest.key);
+	}
+
+	/**
 	 * Records a single read against the statistics counters. Each read increments `gets` and either
 	 * `hits` or `misses`. No-op when statistics are disabled. This is for internal use.
 	 * @param {boolean} hit - Whether the read found a (non-expired) value
@@ -979,13 +1067,44 @@ export class CacheableMemory extends Hookified {
 	}
 
 	/**
-	 * Converts a ttl to an expiration time. A ttl of `0`, or a string such as `"0s"`, disables the ttl.
-	 * @param {number|string|undefined} ttl - The ttl to convert
-	 * @returns {number|undefined} - The expiration time, or undefined if the ttl is disabled
+	 * Calculates the expiration time of a new item. A ttl of `0`, or a string such as `"0s"`, disables
+	 * the ttl. The `maxTtl` option is the upper limit of the result.
+	 * @param {number|string|SetOptions|undefined} ttl - The ttl of the item
+	 * @returns {number|undefined} - The expiration time, or undefined if the item does not expire
 	 */
-	private ttlToExpires(ttl: number | string | undefined): number | undefined {
-		const milliseconds = shorthandToMilliseconds(ttl);
-		return milliseconds === 0 ? undefined : shorthandToTime(milliseconds);
+	private getExpires(
+		ttl: number | string | SetOptions | undefined,
+	): number | undefined {
+		// One clock read for each item. A clock read is slow.
+		const now = Date.now();
+		let expires: number | undefined;
+		if (typeof ttl === "object") {
+			if (ttl.expire) {
+				expires =
+					typeof ttl.expire === "number" ? ttl.expire : ttl.expire.getTime();
+			}
+
+			if (ttl.ttl) {
+				const milliseconds = timeToMilliseconds(ttl.ttl);
+				if (milliseconds !== 0) {
+					expires = now + milliseconds;
+				}
+			}
+		} else if (ttl !== undefined) {
+			const milliseconds = timeToMilliseconds(ttl);
+			if (milliseconds !== 0) {
+				expires = now + milliseconds;
+			}
+		}
+
+		if (this._maxTtl !== undefined) {
+			const maxExpires = now + timeToMilliseconds(this._maxTtl);
+			if (expires === undefined || expires > maxExpires) {
+				expires = maxExpires;
+			}
+		}
+
+		return expires;
 	}
 
 	private setTtl(ttl: number | string | undefined): void {

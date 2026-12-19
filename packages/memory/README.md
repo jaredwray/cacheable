@@ -10,13 +10,13 @@
 
 You can use `CacheableMemory` as a standalone cache or as a primary store for `cacheable`. You can also set the `useClones` property to `false` if you want to use the same reference for the values. This is useful if you are using large objects and want to save memory. The `lruSize` property is the size of the LRU cache and is set to `0` by default, which disables the LRU cache (no LRU eviction is performed and the cache size is bounded only by the underlying `Map` stores). When the `lruSize` property is set to a value greater than `0`, it limits the number of keys in the cache and evicts the least recently used entries when full.
 
-This simple in-memory cache uses multiple Map objects and a with `expiration` and `lru` policies if set to manage the in memory cache at scale.
+This simple in-memory cache uses one `Map` object by default. It has `expiration` and `lru` policies, and it can use more `Map` objects to hold more keys.
 
 By default we use lazy expiration deletion which means on `get` and `getMany` type functions we look if it is expired and then delete it. If you want to have a more aggressive expiration policy you can set the `checkInterval` property to a value greater than `0` which will check for expired keys at the interval you set.
 
 Here are some of the main features of `CacheableMemory`:
 * High performance in-memory cache with a robust API and feature set. 🚀
-* Can scale past the `16,777,216 (2^24) keys` limit of a single `Map` via `hashStoreSize`. Default is `16` Map objects.
+* Can scale past the `16,777,216 (2^24) keys` limit of a single `Map` via `storeHashSize`. Default is `1` Map object.
 * LRU (Least Recently Used) cache feature to limit the number of keys in the cache via `lruSize`. Limit to `16,777,216 (2^24) keys` total.
 * Expiration policy to delete expired keys with lazy deletion or aggressive deletion via `checkInterval`.
 * `Wrap` feature to memoize `sync` and `async` functions with stampede protection.
@@ -60,8 +60,8 @@ In this example, the primary store we will use `lru-cache` and the secondary sto
 ```javascript
 import { CacheableMemory } from '@cacheable/memory';
 
-// we set the storeHashSize to 1 so that we only use a single Map object as the lru is limited to a single Map size
-const cache = new CacheableMemory({storeHashSize: 1, lruSize: 80000});
+// The cache uses one Map object by default. The lruSize option sets the maximum number of keys.
+const cache = new CacheableMemory({lruSize: 80000});
 
 cache.set('key1', 'value1');
 const result = cache.get('key1');
@@ -132,16 +132,18 @@ console.log(raw.expires); // e.g. 1677628495000 or null
 
 ## CacheableMemory Store Hashing
 
-`CacheableMemory` uses `Map` objects to store the keys and values. To make this scale past the `16,777,216 (2^24) keys` limit of a single `Map` we use a hash to balance the data across multiple `Map` objects. This is done by hashing the key and using the hash to determine which `Map` object to use. The default hashing algorithm is `djb2` but you can change it by setting the `storeHashAlgorithm` property in the options. Supported algorithms include DJB2, FNV1, MURMER, and CRC32. By default we set the amount of `Map` objects to `16`. 
+`CacheableMemory` uses `Map` objects to store the keys and values. By default it uses one `Map` object. This is the fastest configuration, because the cache does not calculate a hash for each key. One `Map` object holds a maximum of `16,777,216 (2^24) keys`.
 
-NOTE: if you are using the LRU cache feature the `lruSize` no matter how many `Map` objects you have it will be limited to the `16,777,216 (2^24) keys` limit of a single `Map` object. This is because we use a double linked list to manage the LRU cache and it is not possible to have more than `16,777,216 (2^24) keys` in a single `Map` object.
+To hold more keys, set the `storeHashSize` option to the number of `Map` objects. The cache then calculates a hash of each key to select the `Map` object. This calculation makes each operation slower. The [performance tables](#cacheablememory-performance) show the difference. The default hashing algorithm is `djb2`. You can change it with the `storeHashAlgorithm` option. Supported algorithms include DJB2, FNV1, MURMER, and CRC32. DJB2 is the fastest algorithm, because the cache calculates it without a call to the hash library.
 
-Here is an example of how to set the number of `Map` objects and the hashing algorithm:
+NOTE: if you use the LRU cache feature, the maximum `lruSize` is `16,777,216 (2^24) keys`. The number of `Map` objects does not change this limit.
+
+Here is an example of how to set the number of `Map` objects:
 
 ```javascript
 import { CacheableMemory } from '@cacheable/memory';
 const cache = new CacheableMemory({
-  storeSize: 32, // set the number of Map objects to 32
+  storeHashSize: 32, // set the number of Map objects to 32
 });
 cache.set('key', 'value');
 const value = cache.get('key'); // value
@@ -153,12 +155,12 @@ Here is an example of how to use the `storeHashAlgorithm` property with supporte
 import { CacheableMemory, HashAlgorithm } from '@cacheable/memory';
 
 // Using DJB2 (default)
-const cache = new CacheableMemory({ storeHashAlgorithm: HashAlgorithm.DJB2 });
+const cache = new CacheableMemory({ storeHashSize: 16, storeHashAlgorithm: HashAlgorithm.DJB2 });
 
-// Or other non-cryptographic algorithms for better performance
-const cache2 = new CacheableMemory({ storeHashAlgorithm: HashAlgorithm.FNV1 });
-const cache3 = new CacheableMemory({ storeHashAlgorithm: HashAlgorithm.MURMER });
-const cache4 = new CacheableMemory({ storeHashAlgorithm: HashAlgorithm.CRC32 });
+// Or other non-cryptographic algorithms
+const cache2 = new CacheableMemory({ storeHashSize: 16, storeHashAlgorithm: HashAlgorithm.FNV1 });
+const cache3 = new CacheableMemory({ storeHashSize: 16, storeHashAlgorithm: HashAlgorithm.MURMER });
+const cache4 = new CacheableMemory({ storeHashSize: 16, storeHashAlgorithm: HashAlgorithm.CRC32 });
 
 cache.set('key', 'value');
 const value = cache.get('key'); // value
@@ -181,7 +183,7 @@ const customHash = (key, storeHashSize) => {
   // custom hashing logic
   return key.length % storeHashSize; // returns a number between 0 and 31 for 32 Map objects
 };
-const cache = new CacheableMemory({ storeHashAlgorithm: customHash, storeSize: 32 });
+const cache = new CacheableMemory({ storeHashAlgorithm: customHash, storeHashSize: 32 });
 cache.set('key', 'value');
 const value = cache.get('key'); // value
 ```
@@ -190,7 +192,7 @@ const value = cache.get('key'); // value
 
 You can enable the LRU (Least Recently Used) feature in `CacheableMemory` by setting the `lruSize` property in the options. This will limit the number of keys in the cache to the size you set. When the cache reaches the limit it will remove the least recently used keys from the cache. This is useful if you want to limit the memory usage of the cache.
 
-When you set the `lruSize`, we use a doubly linked list to track the LRU order across the underlying `Map` stores. The `lruSize` itself is capped at `16,777,216 (2^24) keys` — values above this limit are rejected and an `error` event is emitted. Setting `lruSize` does not change `storeHashSize`; the underlying stores keep whatever `storeHashSize` you configured (default `16`).
+When you set the `lruSize`, we use a doubly linked list to track the LRU order across the underlying `Map` stores. The items in the `Map` stores are the nodes of this list. Thus an operation needs only one `Map` lookup. The `lruSize` itself is capped at `16,777,216 (2^24) keys` — values above this limit are rejected and an `error` event is emitted. Setting `lruSize` does not change `storeHashSize`; the underlying stores keep whatever `storeHashSize` you configured (default `1`).
 
 ```javascript
 import { CacheableMemory } from 'cacheable';
@@ -218,47 +220,49 @@ pnpm benchmark --markdown
 
 The command without `--markdown` prints the full report with a table for each scenario.
 
-The tables show the operations for each second. The mark `*` shows the best result of a column. The results are from Node v22.23.5 on linux x64 with an Intel(R) Xeon(R) Processor @ 2.10GHz (4 cores), on 2026-12-18. Compare only the results in one table, because a different computer gives different numbers.
+The tables show the operations for each second. The mark `*` shows the best result of a column. The results are from Node v22.23.5 on linux x64 with an Intel(R) Xeon(R) Processor @ 2.30GHz (4 cores), on 2026-12-19. Compare only the results in one table, because a different computer gives different numbers.
 
 *Standard suite: 10,000 keys, string values of 100 characters*
 
-| library                                    | set (new) | set (overwrite) | get (hit) | get (miss) |    has | delete | set (ttl) | mixed 90/10 |
-| :----------------------------------------- | --------: | --------------: | --------: | ---------: | -----: | -----: | --------: | ----------: |
-| @cacheable/memory 2.2.2                    |      497K |            460K |      476K |       509K |   449K |   520K |      429K |        484K |
-| @cacheable/memory (storeHashSize: 1) 2.2.2 |     11.5M |           12.4M |     13.1M |      14.2M |  8.98M |  14.3M |    5.19M* |       10.8M |
-| Map (baseline)                             |    18.2M* |          26.0M* |    29.5M* |     28.2M* | 24.9M* | 20.8M* |         — |      28.9M* |
-| node-cache 5.1.2                           |     4.56M |           2.72M |     7.48M |      21.2M |  20.8M |  9.16M |     2.93M |       6.63M |
-| bentocache 1.6.1                           |      489K |            321K |      448K |       796K |   416K |   157K |      341K |        457K |
+| library                                     | set (new) | set (overwrite) | get (hit) | get (miss) |    has | delete | set (ttl) | mixed 90/10 |
+| :------------------------------------------ | --------: | --------------: | --------: | ---------: | -----: | -----: | --------: | ----------: |
+| @cacheable/memory 2.2.2                     |     20.3M |           25.2M |     26.4M |      32.1M |  27.3M |  25.3M |    9.98M* |       22.2M |
+| @cacheable/memory (storeHashSize: 16) 2.2.2 |     11.3M |           12.1M |     13.8M |      12.1M |  13.9M |  12.7M |     7.41M |       12.1M |
+| Map (baseline)                              |    23.2M* |          32.3M* |    36.2M* |     35.4M* | 36.0M* | 26.2M* |         — |      36.2M* |
+| node-cache 5.1.2                            |     6.17M |           3.74M |     7.22M |      25.8M |  28.9M |  11.7M |     3.98M |       8.55M |
+| bentocache 1.6.1                            |      637K |            409K |      562K |       989K |   542K |   233K |      490K |        732K |
 
 *LRU suite: a limit of 10,000 items, 100,000 keys*
 
-| library                                    | set (under capacity) | set (evicting) | get (hit, full) | mixed 80/20 |
-| :----------------------------------------- | -------------------: | -------------: | --------------: | ----------: |
-| @cacheable/memory 2.2.2                    |                 462K |           184K |            412K |        375K |
-| @cacheable/memory (storeHashSize: 1) 2.2.2 |                6.59M |          2.11M |           5.42M |       4.42M |
-| quick-lru 7.3.0                            |                11.9M |         7.95M* |          22.9M* |       8.06M |
-| lru.min 1.1.5                              |               14.8M* |          7.75M |           20.1M |      10.3M* |
-| bentocache 1.6.1                           |                 475K |           368K |            415K |        454K |
-| reference LRU (baseline)                   |                12.4M |          6.34M |           21.7M |       10.1M |
+| library                                     | set (under capacity) | set (evicting) | get (hit, full) | mixed 80/20 |
+| :------------------------------------------ | -------------------: | -------------: | --------------: | ----------: |
+| @cacheable/memory 2.2.2                     |                13.4M |          5.07M |           18.4M |       9.28M |
+| @cacheable/memory (storeHashSize: 16) 2.2.2 |                9.22M |          3.40M |           10.9M |       6.83M |
+| quick-lru 7.3.0                             |               16.1M* |         9.40M* |          26.6M* |       10.7M |
+| lru.min 1.1.5                               |                15.6M |          9.18M |           24.9M |      14.4M* |
+| bentocache 1.6.1                            |                 727K |           491K |            480K |        696K |
+| reference LRU (baseline)                    |                15.7M |          7.53M |           25.0M |       13.9M |
 
 *LRU behavior*
 
-| library                                    | items held | get promotes | hit rate | vs exact LRU |
-| :----------------------------------------- | ---------: | -----------: | -------: | -----------: |
-| @cacheable/memory 2.2.2                    |     10,000 |          yes |    71.4% |      0.0 pts |
-| @cacheable/memory (storeHashSize: 1) 2.2.2 |     10,000 |          yes |    71.4% |      0.0 pts |
-| quick-lru 7.3.0                            |     15,000 |  approximate |    74.1% |     +2.7 pts |
-| lru.min 1.1.5                              |     10,000 |          yes |    71.4% |      0.0 pts |
-| bentocache 1.6.1                           |     10,000 |          yes |    71.4% |      0.0 pts |
-| reference LRU (baseline)                   |     10,000 |          yes |    71.4% |      0.0 pts |
+| library                                     | items held | get promotes | hit rate | vs exact LRU |
+| :------------------------------------------ | ---------: | -----------: | -------: | -----------: |
+| @cacheable/memory 2.2.2                     |     10,000 |          yes |    71.4% |      0.0 pts |
+| @cacheable/memory (storeHashSize: 16) 2.2.2 |     10,000 |          yes |    71.4% |      0.0 pts |
+| quick-lru 7.3.0                             |     15,000 |  approximate |    74.1% |     +2.7 pts |
+| lru.min 1.1.5                               |     10,000 |          yes |    71.4% |      0.0 pts |
+| bentocache 1.6.1                            |     10,000 |          yes |    71.4% |      0.0 pts |
+| reference LRU (baseline)                    |     10,000 |          yes |    71.4% |      0.0 pts |
 
 These results show:
 
-* The default configuration divides the keys between `16` `Map` objects. It calculates a hash for each key to select the `Map` object. This calculation uses most of the time of an operation.
-* With `storeHashSize: 1`, `CacheableMemory` uses one `Map` object and does not calculate the hash. It is then 10 to 30 times faster in this benchmark. One `Map` object holds a maximum of `16,777,216 (2^24) keys`.
-* With `storeHashSize: 1`, `CacheableMemory` is faster than `node-cache` for writes, deletes, and reads that find a value. It has 35% to 70% of the speed of a `Map`.
+* The default configuration uses one `Map` object and does not calculate a hash. It has approximately 60% to 95% of the speed of a `Map` in this benchmark.
+* The default configuration is faster than `node-cache` for writes, deletes, and reads that find a value.
+* With `storeHashSize: 16`, `CacheableMemory` calculates a hash for each key to select the `Map` object. It then has approximately 40% to 75% of the speed of the default configuration.
+* A write with a time to live reads the system clock. Thus `set (ttl)` is slower than `set (overwrite)`.
 * The LRU eviction of `CacheableMemory` is exact. The cache holds `lruSize` items, and a read keeps a key in the cache.
-* `quick-lru` and `lru.min` are approximately 2 to 4 times faster than `CacheableMemory` with `storeHashSize: 1` in the LRU suite.
+* In the LRU suite, `CacheableMemory` has approximately 55% to 85% of the speed of `quick-lru` and `lru.min`. `CacheableMemory` does more work for each operation, because it also has a time to live, hooks, statistics, and value clones.
+* `CacheableMemory` calls its hooks only when a hook handler is registered. A cache that has no hook handler does not use time for hooks.
 
 ## Maximum Time to Live (maxTtl)
 
@@ -389,7 +393,7 @@ Hooks are dispatched synchronously via `hookSync`, which **skips `async` handler
 * `useClones`: If the cache should use clones for the values. Default is `true`.
 * `lruSize`: The size of the LRU cache. Default is `0`, which disables the LRU cache (no LRU eviction is performed). Maximum is `16,777,216 (2^24)`.
 * `checkInterval`: The interval to check for expired keys in milliseconds. Default is `0` which is disabled.
-* `storeHashSize`: The number of `Map` objects to use for the cache. Default is `16`.
+* `storeHashSize`: The number of `Map` objects to use for the cache. Default is `1`.
 * `storeHashAlgorithm`: The hashing algorithm to use for the cache. Default is `djb2`. Supported: DJB2, FNV1, MURMER, CRC32.
 * `stats`: Whether to track runtime statistics (`hits`, `misses`, `gets`, `sets`, `deletes`, `clears`, `count`, `ksize`, `vsize`). Default is `false`.
 
@@ -418,7 +422,7 @@ A returned `undefined` means no value. The cache treats `0`, `false`, `""`, `nul
 * `lruSize`: The size of the LRU cache. Default is `0`, which disables the LRU cache (no LRU eviction is performed). Maximum is `16,777,216 (2^24)`.
 * `size`: The number of keys in the cache.
 * `checkInterval`: The interval to check for expired keys in milliseconds. Default is `0` which is disabled.
-* `storeHashSize`: The number of `Map` objects to use for the cache. Default is `16`.
+* `storeHashSize`: The number of `Map` objects to use for the cache. Default is `1`.
 * `storeHashAlgorithm`: The hashing algorithm to use for the cache. Default is `djb2`. Supported: DJB2, FNV1, MURMER, CRC32.
 * `stats`: The statistics for this instance which includes `hits`, `misses`, `gets`, `sets`, `deletes`, `clears`, `count`, `vsize`, and `ksize`. Disabled by default; enable via the `stats` option or `cache.stats.enabled = true`.
 * `keys`: Get the keys in the cache. Not able to be set.

@@ -58,12 +58,12 @@ const cacheableMemoryAdapter = (
 		},
 	});
 
-// The default configuration divides the keys between 16 Map stores.
+// The default configuration uses one Map store. The cache does not calculate a store hash.
 const cacheableMemory = cacheableMemoryAdapter("@cacheable/memory");
-// One Map store. The cache then does not calculate a store hash for each key.
-const cacheableMemoryOneStore = cacheableMemoryAdapter(
-	"@cacheable/memory (storeHashSize: 1)",
-	{ storeHashSize: 1 },
+// 16 Map stores. The cache calculates a store hash for each key.
+const cacheableMemoryHashStores = cacheableMemoryAdapter(
+	"@cacheable/memory (storeHashSize: 16)",
+	{ storeHashSize: 16 },
 );
 
 const nodeCache = defineAdapter({
@@ -126,7 +126,7 @@ const onProgress = (message: string) => process.stderr.write(`${message}\n`);
 
 const standard = await runSuite(
 	standardSuite(),
-	[cacheableMemory, cacheableMemoryOneStore, mapAdapter, nodeCache, bentoCache],
+	[cacheableMemory, cacheableMemoryHashStores, mapAdapter, nodeCache, bentoCache],
 	{ onProgress },
 );
 
@@ -134,7 +134,7 @@ const lru = await runSuite(
 	lruSuite(),
 	[
 		cacheableMemory,
-		cacheableMemoryOneStore,
+		cacheableMemoryHashStores,
 		quickLru,
 		lruMin,
 		bentoCache,
