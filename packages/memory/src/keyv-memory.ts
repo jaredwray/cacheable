@@ -1,11 +1,22 @@
-import { Keyv, type KeyvStoreAdapter, type StoredData } from "keyv";
+import { Hookified } from "hookified";
+import {
+	Keyv,
+	type KeyvStorageAdapter,
+	type KeyvStorageCapability,
+	type KeyvStorageEntry,
+	type KeyvStorageGetResult,
+	keyvStorageCapability,
+} from "keyv";
 import { CacheableMemory, type CacheableMemoryOptions } from "./index.js";
 
 export type KeyvCacheableMemoryOptions = CacheableMemoryOptions & {
 	namespace?: string;
 };
 
-export class KeyvCacheableMemory implements KeyvStoreAdapter {
+export class KeyvCacheableMemory
+	extends Hookified
+	implements KeyvStorageAdapter
+{
 	opts: CacheableMemoryOptions = {
 		ttl: 0,
 		useClone: true,
@@ -13,20 +24,29 @@ export class KeyvCacheableMemory implements KeyvStoreAdapter {
 		checkInterval: 0,
 	};
 
-	private readonly _defaultCache = new CacheableMemory();
+	private readonly _defaultCache: CacheableMemory;
 	private readonly _nCache = new Map<string, CacheableMemory>();
 	private _namespace?: string;
 
 	constructor(options?: KeyvCacheableMemoryOptions) {
+		super({ throwOnEmptyListeners: false });
 		if (options) {
 			this.opts = options;
-			this._defaultCache = new CacheableMemory(options);
-
-			if (options.namespace) {
-				this._namespace = options.namespace;
-				this._nCache.set(this._namespace, new CacheableMemory(options));
-			}
 		}
+
+		this._defaultCache = this.createCache(options);
+		if (options?.namespace) {
+			this._namespace = options.namespace;
+			this._nCache.set(this._namespace, this.createCache(options));
+		}
+	}
+
+	/**
+	 * Keyv 6 reads this property. The `expires` capability tells Keyv to use this adapter
+	 * directly and to give an absolute expiry time to `set()` and `setMany()`.
+	 */
+	public get capabilities(): KeyvStorageCapability {
+		return keyvStorageCapability(this);
 	}
 
 	get namespace(): string | undefined {
@@ -41,52 +61,76 @@ export class KeyvCacheableMemory implements KeyvStoreAdapter {
 		return this.getStore(this._namespace);
 	}
 
-	async get<Value>(key: string): Promise<StoredData<Value> | undefined> {
-		return this.getStore(this._namespace).get<Value>(key);
+	async get<Value>(key: string): Promise<KeyvStorageGetResult<Value>> {
+		return this.getStore(this._namespace).get<KeyvStorageGetResult<Value>>(key);
 	}
 
 	async getMany<Value>(
 		keys: string[],
-	): Promise<Array<StoredData<Value | undefined>>> {
-		const result = this.getStore(this._namespace).getMany<Value>(keys);
-
-		return result;
+	): Promise<Array<KeyvStorageGetResult<Value | undefined>>> {
+		return this.getStore(this._namespace).getMany<
+			KeyvStorageGetResult<Value | undefined>
+		>(keys);
 	}
 
-	// biome-ignore lint/suspicious/noExplicitAny: type format
-	async set(key: string, value: any, ttl?: number): Promise<void> {
-		this.getStore(this._namespace).set(key, value, ttl);
+	/**
+	 * Sets a value in the store of the current namespace.
+	 * @param {string} key The key
+	 * @param {unknown} value The value
+	 * @param {number} [expires] The absolute expiry time in milliseconds since the Unix epoch.
+	 * If it is `undefined`, the store uses its default `ttl`.
+	 * @returns {Promise<boolean>} Always `true`
+	 */
+	async set(key: string, value: unknown, expires?: number): Promise<boolean> {
+		this.getStore(this._namespace).set(
+			key,
+			value,
+			expires === undefined ? undefined : { expire: expires },
+		);
+		return true;
 	}
 
-	async setMany(
-		// biome-ignore lint/suspicious/noExplicitAny: type format
-		values: Array<{ key: string; value: any; ttl?: number }>,
-	): Promise<void> {
-		this.getStore(this._namespace).setMany(values);
+	async setMany<Value>(values: KeyvStorageEntry<Value>[]): Promise<boolean[]> {
+		this.getStore(this._namespace).setMany(
+			values.map(({ key, value, expires }) => ({
+				key,
+				value,
+				ttl: expires === undefined ? undefined : { expire: expires },
+			})),
+		);
+		return values.map(() => true);
 	}
 
+	/**
+	 * Deletes a key from the store of the current namespace.
+	 * @param {string} key The key
+	 * @returns {Promise<boolean>} Always `true`. The result does not show if the key was in the store.
+	 */
 	async delete(key: string): Promise<boolean> {
 		this.getStore(this._namespace).delete(key);
 		return true;
 	}
 
-	async deleteMany?(key: string[]): Promise<boolean> {
-		this.getStore(this._namespace).deleteMany(key);
-		return true;
+	/**
+	 * Deletes many keys from the store of the current namespace.
+	 * @param {string[]} keys The keys
+	 * @returns {Promise<boolean[]>} `true` for each key. The result does not show if a key was in the store.
+	 */
+	async deleteMany(keys: string[]): Promise<boolean[]> {
+		this.getStore(this._namespace).deleteMany(keys);
+		return keys.map(() => true);
 	}
 
 	async clear(): Promise<void> {
 		this.getStore(this._namespace).clear();
 	}
 
-	async has?(key: string): Promise<boolean> {
+	async has(key: string): Promise<boolean> {
 		return this.getStore(this._namespace).has(key);
 	}
 
-	// biome-ignore lint/suspicious/noExplicitAny: type format
-	on(event: string, listener: (...arguments_: any[]) => void): this {
-		this.getStore(this._namespace).on(event, listener);
-		return this;
+	async hasMany(keys: string[]): Promise<boolean[]> {
+		return this.getStore(this._namespace).hasMany(keys);
 	}
 
 	public getStore(namespace?: string): CacheableMemory {
@@ -94,17 +138,29 @@ export class KeyvCacheableMemory implements KeyvStoreAdapter {
 			return this._defaultCache;
 		}
 
-		if (!this._nCache.has(namespace)) {
-			this._nCache.set(namespace, new CacheableMemory(this.opts));
+		let cache = this._nCache.get(namespace);
+		if (!cache) {
+			cache = this.createCache(this.opts);
+			this._nCache.set(namespace, cache);
 		}
 
-		// biome-ignore lint/style/noNonNullAssertion: need to fix
-		return this._nCache.get(namespace)!;
+		return cache;
+	}
+
+	/**
+	 * Makes one `CacheableMemory` and sends its `error` event to the listeners of this adapter.
+	 */
+	private createCache(options?: CacheableMemoryOptions): CacheableMemory {
+		const cache = new CacheableMemory(options);
+		cache.on("error", (error) => {
+			this.emit("error", error);
+		});
+		return cache;
 	}
 }
 
 /**
- * Creates a new Keyv instance with a new KeyvCacheableMemory store. This also removes the serialize/deserialize methods from the Keyv instance for optimization.
+ * Creates a new Keyv instance with a new KeyvCacheableMemory store. This also sets `serialization` to `false` on the Keyv instance for optimization.
  * @param options
  * @returns
  */
@@ -119,9 +175,6 @@ export function createKeyv(options?: KeyvCacheableMemoryOptions): Keyv {
 		ttl = options?.ttl as number;
 	}
 
-	const keyv = new Keyv({ store, namespace, ttl });
-	// Remove seriazlize/deserialize
-	keyv.serialize = undefined;
-	keyv.deserialize = undefined;
-	return keyv;
+	// The store is in memory. Thus Keyv does not need to serialize the values.
+	return new Keyv({ store, namespace, ttl, serialization: false });
 }

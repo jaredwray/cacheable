@@ -149,11 +149,21 @@ describe("CacheTags", () => {
 	});
 
 	test("getKeysByTag returns [] when store has no iterator", async () => {
-		const store = new Keyv();
-		// Simulate a store that does not expose iterator
-		(store as unknown as { iterator?: unknown }).iterator = undefined;
-		const service = new CacheTags({ store });
+		// A storage adapter with no `iterator()` method. Keyv cannot list its keys.
+		const map = new Map<string, unknown>();
+		const adapter = {
+			get: async (key: string) => map.get(key),
+			set: async (key: string, value: unknown) => {
+				map.set(key, value);
+			},
+			delete: async (key: string) => map.delete(key),
+			clear: async () => {
+				map.clear();
+			},
+		};
+		const service = new CacheTags({ store: new Keyv({ store: adapter }) });
 		await service.setKeyTags("a", ["x"]);
+		expect(await service.getTags("a")).toEqual(["x"]);
 		expect(await service.getKeysByTag("x")).toEqual([]);
 	});
 

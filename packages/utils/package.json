@@ -18,6 +18,9 @@
 			}
 		}
 	},
+	"engines": {
+		"node": ">=22.19.0"
+	},
 	"repository": {
 		"type": "git",
 		"url": "git+https://github.com/jaredwray/cacheable.git",
@@ -36,9 +39,10 @@
 	},
 	"dependencies": {
 		"hashery": "^3.0.2",
-		"keyv": "^5.6.0"
+		"keyv": "^6.2.0"
 	},
 	"devDependencies": {
+		"keyv-v5": "npm:keyv@^5.6.0",
 		"tsdown": "^0.23.0",
 		"typescript": "^7.0.2"
 	},

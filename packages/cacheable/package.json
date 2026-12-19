@@ -18,6 +18,9 @@
 			}
 		}
 	},
+	"engines": {
+		"node": ">=22.19.0"
+	},
 	"repository": {
 		"type": "git",
 		"url": "git+https://github.com/jaredwray/cacheable.git",
@@ -35,9 +38,10 @@
 		"clean": "rimraf ./dist ./coverage ./node_modules"
 	},
 	"devDependencies": {
-		"@keyv/redis": "^5.1.6",
-		"@keyv/valkey": "^1.0.11",
+		"@keyv/redis": "^6.2.0",
+		"@keyv/valkey": "^6.2.0",
 		"@qified/redis": "^0.13.2",
+		"keyv-v5": "npm:keyv@^5.6.0",
 		"lru-cache": "^11.5.3",
 		"tsdown": "^0.23.0",
 		"typescript": "^7.0.2"
@@ -46,7 +50,7 @@
 		"@cacheable/memory": "workspace:^",
 		"@cacheable/utils": "workspace:^",
 		"hookified": "^3.0.4",
-		"keyv": "^5.6.0",
+		"keyv": "^6.2.0",
 		"qified": "^0.13.2"
 	},
 	"keywords": [
