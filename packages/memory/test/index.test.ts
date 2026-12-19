@@ -58,11 +58,27 @@ describe("CacheableMemory Options and Properties", () => {
 
 	test("storeHashSize cannot be 0", () => {
 		const cache = new CacheableMemory({ storeHashSize: 0 });
-		expect(cache.storeHashSize).toBe(16); // Default size
+		expect(cache.storeHashSize).toBe(1); // Default size
+		expect(cache.store.length).toBe(1);
+	});
+
+	test("should ignore a storeHashSize that is not more than 0", () => {
+		const cache = new CacheableMemory({ storeHashSize: 4 });
+		cache.set("key", "value");
+		cache.storeHashSize = 0;
+		cache.storeHashSize = -1;
+		expect(cache.storeHashSize).toBe(4);
+		// The data stays, and the cache continues to operate.
+		expect(cache.size).toBe(1);
+		cache.set("key1", "value1");
+		expect(cache.get("key")).toBe("value");
+		expect(cache.get("key1")).toBe("value1");
+		expect(cache.size).toBe(2);
 	});
 
 	test("should be able to set the storeHashAlgorithm", () => {
 		const cache = new CacheableMemory({
+			storeHashSize: 16,
 			storeHashAlgorithm: HashAlgorithm.DJB2,
 		});
 		expect(cache.storeHashAlgorithm).toBe(HashAlgorithm.DJB2);
@@ -88,6 +104,7 @@ describe("CacheableMemory Options and Properties", () => {
 
 	test("should be able to set the storeHashAlgorithm murmer", () => {
 		const cache = new CacheableMemory({
+			storeHashSize: 16,
 			storeHashAlgorithm: HashAlgorithm.MURMER,
 		});
 		expect(cache.storeHashAlgorithm).toBe(HashAlgorithm.MURMER);
@@ -113,6 +130,7 @@ describe("CacheableMemory Options and Properties", () => {
 		const customHashFunction = (key: string) =>
 			key.split("").reduce((hash, char) => hash + char.charCodeAt(0), 0);
 		const cache = new CacheableMemory({
+			storeHashSize: 16,
 			storeHashAlgorithm: customHashFunction,
 		});
 		expect(cache.storeHashAlgorithm).toBe(customHashFunction);
@@ -442,6 +460,18 @@ describe("CacheableMemory Has", async () => {
 		expect(result[2]).toBe(true);
 		expect(result[3]).toBe(true);
 	});
+	test("should return false for a value of undefined", () => {
+		const cache = new CacheableMemory();
+		cache.set("key", undefined);
+		expect(cache.has("key")).toBe(false);
+		expect(cache.hasMany(["key"])).toEqual([false]);
+	});
+	test("should not make a clone of the value", () => {
+		const cache = new CacheableMemory();
+		// A function cannot go through structuredClone. Thus a clone throws an error.
+		cache.set("key", () => "value");
+		expect(cache.has("key")).toBe(true);
+	});
 	test("should return true for falsy values", () => {
 		const cache = new CacheableMemory();
 		const values = [0, false, "", null, NaN, 0n];
@@ -538,35 +568,34 @@ describe("CacheableMemory Get Store and Hash Key", async () => {
 		expect(cache.getStore("key")).toBe(cache.getStore("key"));
 	});
 	test("should return different stores for different keys starting with A to Z", () => {
-		const cache = new CacheableMemory();
-		cache.set("d", "value");
-		expect(cache.getStore("d").get("d")).toBeDefined();
-		cache.set("ad", "value");
-		expect(cache.getStore("ad").get("ad")).toBeDefined();
-		cache.set("aa", "value");
-		expect(cache.getStore("aa").get("aa")).toBeDefined();
-		cache.set("b", "value");
-		expect(cache.getStore("b").get("b")).toBeDefined();
-		cache.set("abc", "value");
-		expect(cache.getStore("abc").get("abc")).toBeDefined();
-		cache.set("bb", "value");
-		expect(cache.getStore("bb").get("bb")).toBeDefined();
-		cache.set("cc", "value");
-		expect(cache.getStore("cc").get("cc")).toBeDefined();
-		cache.set("h", "value");
-		expect(cache.getStore("h").get("h")).toBeDefined();
-		cache.set("apple", "value");
-		expect(cache.getStore("apple").get("apple")).toBeDefined();
-		cache.set("banana", "value");
-		expect(cache.getStore("banana").get("banana")).toBeDefined();
-		cache.set("carrot", "value");
-		expect(cache.getStore("carrot").get("carrot")).toBeDefined();
-		cache.set("4123", "value");
-		expect(cache.getStore("4123").get("4123")).toBeDefined();
-		cache.set("mouse", "value");
-		expect(cache.getStore("mouse").get("mouse")).toBeDefined();
-		cache.set("ice", "value");
-		expect(cache.getStore("ice").get("ice")).toBeDefined();
+		const cache = new CacheableMemory({ storeHashSize: 16 });
+		const keys = [
+			"d",
+			"ad",
+			"aa",
+			"b",
+			"abc",
+			"bb",
+			"cc",
+			"h",
+			"apple",
+			"banana",
+			"carrot",
+			"4123",
+			"mouse",
+			"ice",
+		];
+		const stores = new Set<Map<string, unknown>>();
+		for (const key of keys) {
+			cache.set(key, "value");
+			expect(cache.getStore(key).get(key)).toBeDefined();
+			expect(cache.get(key)).toBe("value");
+			stores.add(cache.getStore(key));
+		}
+
+		// The default hash algorithm must divide the keys between the stores.
+		expect(stores.size).toBeGreaterThan(4);
+		expect(cache.size).toBe(keys.length);
 	});
 });
 
@@ -597,6 +626,109 @@ describe("CacheableMemory LRU", async () => {
 		expect(cache.size).toBe(5);
 		const item = cache.get("key7");
 		expect(item).toBe("value7");
+	});
+
+	test.each([
+		{ name: "get", read: (cache: CacheableMemory) => cache.get("key1") },
+		{ name: "getRaw", read: (cache: CacheableMemory) => cache.getRaw("key1") },
+		{ name: "has", read: (cache: CacheableMemory) => cache.has("key1") },
+	])(
+		"should keep a key that $name used and evict the oldest key",
+		({ read }) => {
+			const cache = new CacheableMemory({ lruSize: 3 });
+			cache.set("key1", "value1");
+			cache.set("key2", "value2");
+			cache.set("key3", "value3");
+			read(cache);
+			cache.set("key4", "value4");
+			expect([...cache.keys].sort()).toEqual(["key1", "key3", "key4"]);
+			cache.set("key5", "value5");
+			expect([...cache.keys].sort()).toEqual(["key1", "key4", "key5"]);
+		},
+	);
+
+	test("should make an overwritten key the most recently used key", () => {
+		const cache = new CacheableMemory({ lruSize: 3, stats: true });
+		cache.set("key1", "value1");
+		cache.set("key2", "value2");
+		cache.set("key3", "value3");
+		cache.set("key1", "changed");
+		expect(cache.size).toBe(3);
+		// An overwrite is not an eviction.
+		expect(cache.stats.deletes).toBe(0);
+		cache.set("key4", "value4");
+		expect([...cache.keys].sort()).toEqual(["key1", "key3", "key4"]);
+		expect(cache.get("key1")).toBe("changed");
+	});
+
+	test("should read and delete an item that a caller wrote to the store Map", () => {
+		const cache = new CacheableMemory({ lruSize: 2 });
+		cache.set("key1", "value1");
+		cache.getStore("direct").set("direct", { key: "direct", value: "value" });
+		expect(cache.get("direct")).toBe("value");
+		// The LRU list does not have the direct item. Thus the cache does not evict it.
+		cache.set("key2", "value2");
+		cache.set("key3", "value3");
+		expect([...cache.keys].sort()).toEqual(["direct", "key2", "key3"]);
+		cache.delete("direct");
+		expect([...cache.keys].sort()).toEqual(["key2", "key3"]);
+	});
+
+	test("should continue to evict after a caller replaced an item in the store Map", () => {
+		const cache = new CacheableMemory({ lruSize: 2 });
+		cache.set("key1", "value1");
+		cache.set("key2", "value2");
+		cache.getStore("key1").set("key1", { key: "key1", value: "direct" });
+		cache.set("key3", "value3");
+		cache.set("key4", "value4");
+		cache.set("key5", "value5");
+		expect([...cache.keys].sort()).toEqual(["key4", "key5"]);
+	});
+
+	test("should not evict the keys from before lruSize became 0", () => {
+		const cache = new CacheableMemory({ lruSize: 2 });
+		cache.set("key1", "value1");
+		cache.set("key2", "value2");
+		cache.lruSize = 0;
+		cache.set("key3", "value3");
+		expect(cache.size).toBe(3);
+
+		cache.lruSize = 2;
+		// A delete of an old key must not change the count of the LRU list.
+		cache.delete("key1");
+		cache.set("key4", "value4");
+		cache.set("key5", "value5");
+		cache.set("key6", "value6");
+		expect([...cache.keys].sort()).toEqual(["key2", "key3", "key5", "key6"]);
+	});
+
+	test("should move a key to the front with lruMoveToFront", () => {
+		const cache = new CacheableMemory({ lruSize: 2 });
+		cache.set("key1", "value1");
+		cache.set("key2", "value2");
+		cache.lruMoveToFront("key1");
+		cache.lruMoveToFront("missing");
+		cache.set("key3", "value3");
+		expect([...cache.keys].sort()).toEqual(["key1", "key3"]);
+	});
+
+	test("should not evict a key after lruRemove until lruAddToFront adds it again", () => {
+		const cache = new CacheableMemory({ lruSize: 2 });
+		cache.set("key1", "value1");
+		cache.set("key2", "value2");
+		cache.lruRemove("key1");
+		cache.lruRemove("missing");
+		cache.set("key3", "value3");
+		cache.set("key4", "value4");
+		expect([...cache.keys].sort()).toEqual(["key1", "key3", "key4"]);
+
+		// The key goes back into the LRU list. The list is then too long by one key.
+		cache.lruAddToFront("key1");
+		cache.lruAddToFront("missing");
+		expect([...cache.keys].sort()).toEqual(["key1", "key4"]);
+		expect(cache.get("key1")).toBe("value1");
+		cache.set("key5", "value5");
+		expect([...cache.keys].sort()).toEqual(["key1", "key5"]);
 	});
 
 	test("should not do anything if setting past 16_777_216 on size", () => {
@@ -697,6 +829,25 @@ describe("Cacheable Memory ttl parsing", () => {
 		const datePlus45 = Date.now() + 45 * 60 * 1000;
 		cache.set("key", "value", "1h");
 		expect(cache.getRaw("key")?.expires).toBeGreaterThan(datePlus45);
+	});
+
+	test("should parse more time strings than the parse cache holds", () => {
+		const cache = new CacheableMemory();
+		const expectExpiry = (seconds: number) => {
+			const before = Date.now();
+			cache.set("key", "value", `${seconds}s`);
+			const expires = cache.getRaw("key")?.expires as number;
+			expect(expires).toBeGreaterThanOrEqual(before + seconds * 1000);
+			expect(expires).toBeLessThanOrEqual(Date.now() + seconds * 1000);
+		};
+
+		for (let seconds = 1; seconds <= 250; seconds++) {
+			expectExpiry(seconds);
+		}
+
+		// The first strings again, after the parse cache became full.
+		expectExpiry(1);
+		expectExpiry(2);
 	});
 
 	test.each([0, "0", "0s", { ttl: "0s" }])(
@@ -1145,6 +1296,44 @@ describe("CacheableMemory Hooks", () => {
 		cache.get("key");
 		expect(beforeGet).toBe(true);
 		expect(afterGet).toBe(true);
+	});
+
+	test("should call the get hooks for has()", () => {
+		const cache = new CacheableMemory();
+		const calls: string[] = [];
+		cache.onHook(CacheableMemoryHooks.BEFORE_GET, (key) => {
+			calls.push(`before:${key}`);
+		});
+		cache.onHook(CacheableMemoryHooks.AFTER_GET, (item) => {
+			calls.push(`after:${item.key}:${item.result}`);
+		});
+		cache.set("key", "value");
+		expect(cache.has("key")).toBe(true);
+		expect(cache.has("missing")).toBe(false);
+		expect(calls).toEqual([
+			"before:key",
+			"after:key:value",
+			"before:missing",
+			"after:missing:undefined",
+		]);
+	});
+
+	test("should give the warning of a deprecated hook that has no handler", () => {
+		const cache = new CacheableMemory();
+		cache.deprecatedHooks = new Map([
+			[CacheableMemoryHooks.BEFORE_GET, "Use AFTER_GET."],
+		]);
+		const warnings: Array<{ hook: string; message: string }> = [];
+		cache.on("warn", (warning) => {
+			warnings.push(warning);
+		});
+		cache.get("key");
+		expect(warnings).toEqual([
+			{
+				hook: CacheableMemoryHooks.BEFORE_GET,
+				message: 'Hook "BEFORE_GET" is deprecated: Use AFTER_GET.',
+			},
+		]);
 	});
 
 	test("should handle AFTER_GET hook with undefined result on cache miss", () => {
