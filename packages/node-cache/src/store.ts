@@ -48,7 +48,6 @@ export class NodeCacheStore<T> extends Hookified {
 
 		// Hook up the keyv events
 		this._keyv.on("error", (error: Error) => {
-			/* v8 ignore next -- @preserve */
 			this.emit("error", error);
 		});
 
@@ -126,6 +125,11 @@ export class NodeCacheStore<T> extends Hookified {
 		ttl?: number | string,
 	): Promise<boolean> {
 		const keyValue = key.toString();
+		// Keyv 6 does not store an entry for an empty key.
+		if (keyValue === "") {
+			return false;
+		}
+
 		const finalTtl = this.resolveTtl(ttl);
 		const valueToStore: T = this._useClones ? this.clone(value) : value;
 
@@ -178,7 +182,7 @@ export class NodeCacheStore<T> extends Hookified {
 			return undefined;
 		}
 
-		const result = await this._keyv.get<V>(keyValue);
+		const result = await this.read<V>(keyValue);
 		if (result === undefined) {
 			this._stats.incrementMisses();
 		} else {
@@ -363,7 +367,7 @@ export class NodeCacheStore<T> extends Hookified {
 			return undefined;
 		}
 
-		const result = await this._keyv.get<V>(keyValue);
+		const result = await this.read<V>(keyValue);
 		if (this._values.has(keyValue)) {
 			await this._keyv.delete(keyValue);
 			this._keys.delete(keyValue);
@@ -477,6 +481,22 @@ export class NodeCacheStore<T> extends Hookified {
 		}
 
 		return structuredClone(value);
+	}
+
+	// Keyv 6 emits `error` when a store read fails. If this instance has no `error`
+	// listener, that emit throws the error and the read rejects. A store read that
+	// fails is a cache miss, as in version 3. With an `error` listener, the read
+	// rejects only if the listener throws. That error goes to the caller.
+	private async read<V>(key: string): Promise<V | undefined> {
+		try {
+			return await this._keyv.get<V>(key);
+		} catch (error) {
+			if (this.listeners("error").length > 0) {
+				throw error;
+			}
+
+			return undefined;
+		}
 	}
 
 	private isExpired(key: string): boolean {

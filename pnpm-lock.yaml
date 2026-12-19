@@ -446,8 +446,8 @@ importers:
         specifier: ^3.0.4
         version: 3.0.4
       keyv:
-        specifier: ^5.6.0
-        version: 5.6.0
+        specifier: ^6.2.0
+        version: 6.2.0
     devDependencies:
       tsdown:
         specifier: ^0.23.0

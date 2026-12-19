@@ -28,6 +28,7 @@
 * [NodeCacheStore API](#nodecachestore-api)
 * [Migrating to v2](#migrating-to-v2)
 * [Migrating to v3](#migrating-to-v3)
+* [Migrating to v4](#migrating-to-v4)
 * [How to Contribute](#how-to-contribute)
 * [License and Copyright](#license-and-copyright)
 
@@ -545,6 +546,11 @@ cache.on('flush_stats', () => {
 | `expired` | `key, value` | Emitted when an expired key is detected |
 | `flush` | — | Emitted when `flushAll()` is called |
 | `flush_stats` | — | Emitted when `flushStats()` is called |
+| `error` | `error` | Emitted when a store operation fails, or when the storage adapter emits `error` |
+
+Add an `error` listener when you use a storage adapter with a connection. If no `error` listener exists, a store write, delete, or clear that fails rejects. A store read that fails is a cache miss.
+
+The `checkperiod` timer also deletes entries from the store. If that delete fails and no `error` listener exists, Node.js reports an unhandled rejection.
 
 The value that a listener receives depends on the operation:
 
@@ -623,6 +629,25 @@ The underlying `hookified` dependency has been upgraded from v1 to v2. Both `Nod
 - `throwOnEmptyListeners` default changed to `true`
 
 If you use hooks or advanced event features from the `Hookified` base class directly, review the [hookified v2 changelog](https://github.com/jaredwray/hookified) for details.
+
+# Migrating to v4
+
+Version 4 uses [Keyv](https://keyv.org) version 6. The `NodeCache` class does not change. These changes apply to `NodeCacheStore`:
+
+* **Node.js**: Node.js 22.19 or later is necessary.
+* **Keyv instance**: The `store` option has the Keyv 6 type. Pass a Keyv 6 instance with a Keyv 6 storage adapter, for example `@keyv/redis` 6.
+* **Stored entries**: Keyv 6 has no default namespace. For example, `new Keyv({store})` stored the key `foo` as `keyv:foo`. It now stores the key as `foo`. Keyv 6 also changed the separator after a namespace from `:` to `::`. Version 4 does not read the entries that version 3 put in a persistent store. Delete those entries.
+* **`clear()` and `flushAll()`**: These functions clear the namespace of the Keyv instance. With no namespace, the storage adapter can remove all its entries. Set a `namespace` on the Keyv instance if other data uses the same store.
+* **Namespace and `iterator()`**: With a namespace, Keyv 6 must find the keys of that namespace. A Keyv 6 storage adapter does this. A store that has only `get`, `set`, `delete`, and `clear` must also have an `iterator()` function. Without it, `clear()` and `flushAll()` fail and the store keeps its entries.
+* **Empty key**: Keyv 6 does not store an entry for the key `''`. `set('', value)` returns `false` and stores no entry.
+* **Keyv `sanitize` option**: `NodeCacheStore` does not support the `sanitize` option of Keyv for keys. Keyv changes the key, and `has()` and `keys()` then disagree with the store.
+* **Store read failure**: A store read that fails is a cache miss, as in version 3. Version 4 also emits `error` for this failure. Version 3 did not, unless the storage adapter emitted `error`.
+* **Value that Keyv cannot decode**: A stored value that Keyv cannot decode is now a cache miss, and Keyv emits `error`. In version 3, `get()` rejected.
+* **Other Keyv 6 rules**: Keyv 6 stores a `BigInt` value. In version 3, `set()` rejected. A TTL below zero gives an entry with no expiry. A `disconnect()` that fails emits `error`, and it rejects only if no `error` listener exists. In version 3, it always rejected.
+
+A store write, delete, or clear that fails operates as in version 3. It emits `error`. If no `error` listener exists, the operation rejects.
+
+Refer to the [Keyv v5 to v6 migration guide](https://keyv.org/docs/migration/v5-to-v6/) for the changes in Keyv.
 
 # How to Contribute
 
