@@ -19,7 +19,7 @@
 		}
 	},
 	"engines": {
-		"node": ">=22.18.0"
+		"node": ">=22.19.0"
 	},
 	"repository": {
 		"type": "git",
@@ -54,7 +54,7 @@
 	"dependencies": {
 		"@cacheable/utils": "workspace:^",
 		"hookified": "^3.0.4",
-		"keyv": "^5.6.0"
+		"keyv": "^6.2.0"
 	},
 	"files": [
 		"dist",

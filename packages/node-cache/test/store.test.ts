@@ -1,5 +1,6 @@
 // biome-ignore-all lint/style/noNonNullAssertion: test file
 import { faker } from "@faker-js/faker";
+import Keyv from "keyv";
 import { describe, expect, test } from "vitest";
 import { NodeCacheStore } from "../src/store.js";
 
@@ -1103,5 +1104,94 @@ describe("NodeCacheStore - edge cases", () => {
 		});
 		await store.set(key, faker.lorem.word());
 		expect(emittedTtl).toBe(0);
+	});
+});
+
+describe("NodeCacheStore - store failures", () => {
+	// This function makes a NodeCacheStore with a store where one function throws.
+	const createStore = (failure: "get" | "set" | "delete" | "clear") => {
+		const map = new Map<string, unknown>();
+		const fail = (name: string) => {
+			if (name === failure) {
+				throw new Error(`${name} failed`);
+			}
+		};
+
+		const keyv = new Keyv({
+			store: {
+				async get(key: string) {
+					fail("get");
+					return map.get(key);
+				},
+				async set(key: string, value: unknown) {
+					fail("set");
+					map.set(key, value);
+					return true;
+				},
+				async delete(key: string) {
+					fail("delete");
+					return map.delete(key);
+				},
+				async clear() {
+					fail("clear");
+					map.clear();
+				},
+			},
+		});
+		return new NodeCacheStore<string>({ store: keyv });
+	};
+
+	test("should give a cache miss if the store read fails and no error listener exists", async () => {
+		const store = createStore("get");
+		await store.set("foo", "bar");
+		expect(await store.get("foo")).toBeUndefined();
+		expect(store.getStats().misses).toBe(1);
+		expect(await store.take("foo")).toBeUndefined();
+	});
+
+	test("should emit error if the store read fails", async () => {
+		const store = createStore("get");
+		const errors: Error[] = [];
+		store.on("error", (error: Error) => errors.push(error));
+		await store.set("foo", "bar");
+		expect(await store.get("foo")).toBeUndefined();
+		expect(errors.map((error) => error.message)).toEqual(["get failed"]);
+	});
+
+	test("should reject the read if an error listener throws", async () => {
+		const store = createStore("get");
+		store.on("error", () => {
+			throw new Error("listener failed");
+		});
+		await expect(store.get("foo")).rejects.toThrow("listener failed");
+	});
+
+	test.each([
+		["set", async (store: NodeCacheStore<string>) => store.set("foo", "bar")],
+		["delete", async (store: NodeCacheStore<string>) => store.del("foo")],
+		["clear", async (store: NodeCacheStore<string>) => store.clear()],
+	] as const)(
+		"should emit error, or reject with no error listener, if the store %s fails",
+		async (failure, operation) => {
+			await expect(operation(createStore(failure))).rejects.toThrow(
+				`${failure} failed`,
+			);
+
+			const store = createStore(failure);
+			const errors: Error[] = [];
+			store.on("error", (error: Error) => errors.push(error));
+			await operation(store);
+			expect(errors.map((error) => error.message)).toEqual([
+				`${failure} failed`,
+			]);
+		},
+	);
+
+	test("should not store an entry for an empty key", async () => {
+		const store = new NodeCacheStore<string>();
+		expect(await store.set("", "bar")).toBe(false);
+		expect(await store.has("")).toBe(false);
+		expect(await store.keys()).toEqual([]);
+		expect(store.getStats().keys).toBe(0);
 	});
 });
