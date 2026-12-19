@@ -258,27 +258,11 @@ test("Cacheable responses have unique cache key", async () => {
 	expect(firstResponse.body).not.toBe(secondResponse.body);
 });
 
+// Keyv does not give an error from the store to the request. Thus an assertion in the store
+// cannot make a test fail, and this function compares the key after the request.
 const testCacheKey = async (input: any, expected: string) => {
-	const expectKey = `cacheable-request::${expected}`;
-	// biome-ignore lint/correctness/noUnusedVariables: legacy
-	let actualKey: string | undefined;
-	const store = new Map();
-	const cache = {
-		get(key: string) {
-			actualKey = key;
-			expect(key).toBe(expectKey);
-		},
-		set(key: any, value: any) {
-			// Expect(ttl).toBe(1000);
-			actualKey = key;
-			return store.set(key, value);
-		},
-		delete: store.delete.bind(store),
-		clear: store.clear.bind(store),
-	};
-	const cacheableRequest = new CacheableRequest(request, cache);
-	const cacheableRequestHelper = promisify(cacheableRequest.request());
-	await cacheableRequestHelper(input);
+	const actualKey = await testCacheKeyReturn(input);
+	expect(actualKey).toBe(`cacheable-request::${expected}`);
 };
 
 const testCacheKeyReturn = async (input: any) => {

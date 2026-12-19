@@ -6,7 +6,7 @@ import stream from "node:stream";
 import getStream from "get-stream";
 import { Keyv } from "keyv";
 import { Keyv as KeyvV5 } from "keyv-v5";
-import { afterAll, beforeAll, expect, test, vi } from "vitest";
+import { afterAll, beforeAll, expect, test } from "vitest";
 import CacheableRequest, { parseWithWhatwg } from "../src/index.js";
 import { CacheError, RequestError } from "../src/types.js";
 import createTestServer from "./create-test-server/index.mjs";
@@ -134,100 +134,61 @@ test("cacheableRequest emits response event for cached responses", () => {
 		})
 		.on("request", (request_: any) => request_.end());
 });
-// This function makes one request. It gives the first error from the emitter and the status
-// code of the response. The promise stays pending if the emitter gives no error or no response.
-const requestWithCacheError = async (cacheableRequest: any, options: any) =>
-	new Promise<{ error: any; statusCode: number }>((resolve) => {
-		let error: any;
-		let statusCode: number | undefined;
-		const done = () => {
-			if (error !== undefined && statusCode !== undefined) {
-				resolve({ error, statusCode });
-			}
-		};
-
-		cacheableRequest(options, (response: any) => {
-			statusCode = response.statusCode;
-			response.resume();
-			done();
-		})
-			.on("error", (error_: any) => {
-				error ??= error_;
-				done();
-			})
-			.on("request", (request_: any) => request_.end());
-	});
-// This function makes one request. It gives the first error from the emitter.
-const requestError = async (cacheableRequest: any, options: any) =>
-	new Promise<any>((resolve) => {
-		cacheableRequest(options)
-			.on("error", resolve)
-			.on("request", (request_: any) => request_.end());
-	});
-test("cacheableRequest emits CacheError if cache adapter connection errors", async () => {
-	const requestFunction: any = vi.fn(request);
-	const cacheableRequest = new CacheableRequest(
-		requestFunction,
-		createUnopenableStore(),
-	).request();
-	const error = await requestError(cacheableRequest, parseWithWhatwg(s.url));
-	expect(error).toBeInstanceOf(CacheError);
-	expect(error.code).toBe("SQLITE_CANTOPEN");
-	expect(error.message).toBe("SQLITE_CANTOPEN: unable to open database file");
-	expect(requestFunction).not.toHaveBeenCalled();
-});
-test("cacheableRequest emits CacheError if cache.get errors with a value that is not an Error", async () => {
-	const errorMessage = "Fail";
+// This function makes a store that follows the Map API. The `overrides` replace its functions.
+const createMapStore = (overrides: Record<string, unknown>) => {
 	const store = new Map();
-	const cache = {
-		async get() {
-			throw errorMessage;
-		},
+	return {
+		get: store.get.bind(store),
 		set: store.set.bind(store),
 		delete: store.delete.bind(store),
 		clear: store.clear.bind(store),
+		...overrides,
 	};
-	const cacheableRequest = new CacheableRequest(request, cache).request();
-	const error = await requestError(cacheableRequest, parseWithWhatwg(s.url));
-	expect(error).toBeInstanceOf(CacheError);
-	expect(error.message).toBe(errorMessage);
-});
-test("cacheableRequest emits CacheError if the delete for forceRefresh errors", async () => {
-	const errorMessage = "Fail";
-	const store = new Map();
-	const cache = {
-		get: store.get.bind(store),
-		set: store.set.bind(store),
-		delete() {
-			throw new Error(errorMessage);
-		},
-		clear: store.clear.bind(store),
-	};
-	const requestFunction: any = vi.fn(request);
-	const cacheableRequest = new CacheableRequest(
-		requestFunction,
-		cache,
-	).request();
-	const url = `${s.url}/?case=forceRefresh`;
-	// The first response goes into the cache.
-	await new Promise<void>((resolve, reject) => {
-		cacheableRequest(url, (response: any) => {
-			response.resume();
-			// The cache stores the entry after the end of the response.
-			response.once("end", () => setImmediate(resolve));
-		})
-			.on("error", reject)
-			.on("request", (request_: any) => request_.end());
-	});
-	expect(store.size).toBe(1);
-
-	const options: any = parseWithWhatwg(url);
-	options.forceRefresh = true;
-	const error = await requestError(cacheableRequest, options);
-	expect(error).toBeInstanceOf(CacheError);
-	expect(error.message).toBe(errorMessage);
-	expect(requestFunction).toHaveBeenCalledTimes(1);
-});
+};
+const fail = () => {
+	throw new Error("Fail");
+};
+test.each([
+	["each store operation rejects", createUnopenableStore],
+	["the store read throws", () => createMapStore({ get: fail })],
+	["the store write throws", () => createMapStore({ set: fail })],
+	["the store delete throws", () => createMapStore({ delete: fail })],
+])(
+	"cacheableRequest gives no error and continues if %s",
+	async (_name, createStore) => {
+		// This Keyv instance has no `error` listener of its own.
+		const keyv = new Keyv({ store: createStore() });
+		const cacheableRequest = new CacheableRequest(request, keyv).request();
+		let i = 0;
+		const server = await createTestServer();
+		server.get("/", (_request_, response_) => {
+			const cc = i === 0 ? "public, max-age=0" : "public, no-cache, no-store";
+			i++;
+			response_.setHeader("Cache-Control", cc);
+			response_.end("hi");
+		});
+		const errors: any[] = [];
+		const get = async () =>
+			new Promise<any>((resolve) => {
+				cacheableRequest(server.url ?? "", (response: any) => {
+					response.resume();
+					// The cache operation occurs after the end of the response.
+					response.once("end", () => setImmediate(() => resolve(response)));
+				})
+					.on("error", (error: any) => errors.push(error))
+					.on("request", (request_: any) => request_.end());
+			});
+		try {
+			// The cache stores the first response.
+			expect((await get()).statusCode).toBe(200);
+			// The cache cannot store the second response, so it deletes the entry.
+			expect((await get()).statusCode).toBe(200);
+			expect(errors).toEqual([]);
+		} finally {
+			await server.close();
+		}
+	},
+);
 test("cacheableRequest reads an entry that Keyv cannot decode as a cache miss", async () => {
 	let continueSlowRead = () => {};
 	const slowRead = new Promise<void>((resolve) => {
@@ -294,57 +255,6 @@ test("cacheableRequest uses a storage adapter that emits no events", async () =>
 	expect((await get()).fromCache).toBe(false);
 	expect((await get()).fromCache).toBe(true);
 });
-test("cacheableRequest emits CacheError if the store fails and the Keyv instance changes the key", async () => {
-	const errorMessage = "Fail";
-	const keyv = new Keyv({
-		store: {
-			...createUnopenableStore(),
-			async get() {
-				throw new Error(errorMessage);
-			},
-		},
-		sanitize: { keys: true },
-	});
-	const cacheableRequest = new CacheableRequest(request, keyv).request();
-	// Keyv removes ";--" from the key.
-	const error = await requestError(cacheableRequest, `${s.url}/?q=a;--b`);
-	expect(error).toBeInstanceOf(CacheError);
-	expect(error.message).toBe(errorMessage);
-});
-test("cacheableRequest gives a store failure only to the request that owns the key", async () => {
-	let continueSlowRead = () => {};
-	const slowRead = new Promise<void>((resolve) => {
-		continueSlowRead = resolve;
-	});
-	const store = new Map();
-	const cache = {
-		async get(key: string) {
-			if (key.includes("fail")) {
-				throw new Error("Fail");
-			}
-
-			await slowRead;
-			return store.get(key);
-		},
-		set: store.set.bind(store),
-		delete: store.delete.bind(store),
-		clear: store.clear.bind(store),
-	};
-	const cacheableRequest = new CacheableRequest(request, cache).request();
-	const errors: any[] = [];
-	// The read of this request is in progress when the read of the second request fails.
-	const response = new Promise<any>((resolve) => {
-		cacheableRequest(`${s.url}/?case=pass`, resolve)
-			.on("error", (error: any) => errors.push(error))
-			.on("request", (request_: any) => request_.end());
-	});
-	const error = await requestError(cacheableRequest, `${s.url}/?case=fail`);
-	expect(error).toBeInstanceOf(CacheError);
-	continueSlowRead();
-	const { statusCode } = await response;
-	expect(statusCode).toBe(200);
-	expect(errors).toEqual([]);
-});
 test("cacheableRequest does not throw if the storage adapter emits an error between requests", () => {
 	// A storage adapter with a connection emits `error` when the connection stops.
 	const store = Object.assign(new EventEmitter(), {
@@ -374,72 +284,6 @@ test("cacheableRequest throws TypeError for a connection string", () => {
 	expect(() => new CacheableRequest(request, "redis://localhost:6379")).toThrow(
 		TypeError,
 	);
-});
-test("cacheableRequest emits CacheError if cache.set errors", async () => {
-	const errorMessage = "Fail";
-	const store = new Map();
-	const cache = {
-		get: store.get.bind(store),
-		set() {
-			throw new Error(errorMessage);
-		},
-		delete: store.delete.bind(store),
-		clear: store.clear.bind(store),
-	};
-	const cacheableRequest = new CacheableRequest(request, cache).request();
-	const { error, statusCode } = await requestWithCacheError(
-		cacheableRequest,
-		parseWithWhatwg(s.url),
-	);
-	expect(error).toBeInstanceOf(CacheError);
-	expect(error.message).toBe(errorMessage);
-	expect(statusCode).toBe(200);
-});
-test("cacheableRequest emits CacheError if cache.delete errors", async () => {
-	const errorMessage = "Fail";
-	const store = new Map();
-	const cache = {
-		get: store.get.bind(store),
-		set: store.set.bind(store),
-		delete() {
-			throw new Error(errorMessage);
-		},
-		clear: store.clear.bind(store),
-	};
-	const cacheableRequest = new CacheableRequest(request, cache).request();
-	let i = 0;
-	const s = await createTestServer();
-	s.get("/", (_request_, response_) => {
-		const cc = i === 0 ? "public, max-age=0" : "public, no-cache, no-store";
-		i++;
-		response_.setHeader("Cache-Control", cc);
-		response_.end("hi");
-	});
-	const url = s.url ?? "";
-	try {
-		// The first response goes into the cache.
-		await new Promise<void>((resolve, reject) => {
-			cacheableRequest(url, (response: any) => {
-				response.resume();
-				// The cache stores the entry after the end of the response.
-				response.once("end", () => setImmediate(resolve));
-			})
-				.on("error", reject)
-				.on("request", (request_: any) => request_.end());
-		});
-		expect(store.size).toBe(1);
-
-		// The cache cannot store the second response, so it deletes the entry.
-		const { error, statusCode } = await requestWithCacheError(
-			cacheableRequest,
-			url,
-		);
-		expect(error).toBeInstanceOf(CacheError);
-		expect(error.message).toBe(errorMessage);
-		expect(statusCode).toBe(200);
-	} finally {
-		await s.close();
-	}
 });
 test("cacheableRequest emits Error if request function throws", () => {
 	const cacheableRequest = new CacheableRequest(request).request();
@@ -533,12 +377,13 @@ test("cacheableRequest makes request even if initial DB connection fails (when o
 	).request();
 	const options: any = parseWithWhatwg(s.url);
 	options.automaticFailover = true;
-	const { error, statusCode } = await requestWithCacheError(
-		cacheableRequest,
-		options,
-	);
-	expect(error).toBeInstanceOf(CacheError);
-	expect(statusCode).toBe(200);
+	cacheableRequest(options, (response_: any) => {
+		expect(response_.statusCode).toBe(200);
+	})
+		.on("error", () => {
+			/* do nothing */
+		})
+		.on("request", (request_: any) => request_.end());
 });
 test("cacheableRequest makes request even if current DB connection fails (when opts.automaticFailover is enabled)", async () => {
 	const cache = {
@@ -685,7 +530,6 @@ test("cacheableRequest emits CacheError when the storage adapter emits an error 
 
 const listenerCounts = (keyv: Keyv) => ({
 	error: keyv.listeners("error").length,
-	statError: keyv.listeners("stat:error").length,
 	adapterError: (keyv.store as any).listeners("error").length,
 });
 

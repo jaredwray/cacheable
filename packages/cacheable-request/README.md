@@ -34,10 +34,13 @@
 * **Stores**: Use a Keyv 6 instance or a Keyv 6 storage adapter, for example `@keyv/redis` 6. A store that follows the Map API continues to operate. The constructor throws a `TypeError` for a Keyv 5 instance. It also throws a `TypeError` for a value that is not a store, for example a connection string.
 * **Stored entries**: Keyv 6 changed the layout of the stored keys. For example, a Map had the key `cacheable-request:GET:http://example.com`. The key is now `cacheable-request::GET:http://example.com`. Version 15 does not read these version 14 entries, and the cache fills again. If the store is persistent, delete the version 14 entries. They have no expiry by default.
 * **Values in a Map**: Keyv 6 changed the layout of the values in a `Map`. To read an entry, use `cacheableRequest.cache`. Do not read the `Map`.
-* **Cache errors**: When a read, a write, or a delete fails in the store, each request that uses the key at that time gets a `CacheError`. If the failure occurs before the request goes to the network, the request stops unless `automaticFailover` is `true`. With Keyv 5, a read failure gave no `error` event, and the request continued.
-* **Adapters that emit `error`**: Some storage adapters do not reject when an operation fails. They emit `error`. `@keyv/redis` does this by default. Each request in progress then gets a `CacheError`, and the request continues. To get the behavior of the item above, set `throwOnErrors: true` on the adapter.
-* **Entries that Keyv cannot decode**: A stored entry that Keyv cannot decode is a cache miss. The request goes to the network.
 * **Keyv `error` listener**: Keyv 6 throws the error when it emits `error` and no listener exists. A storage adapter can emit `error` at any time. `cacheable-request` adds a listener to the Keyv instance that it makes. If you pass a Keyv instance, add a listener to it: `keyv.on('error', handler)`.
+
+Store failures operate as in version 14 with the default Keyv options:
+
+* A store operation that fails does not stop the request, and the request gets no `error` event. A read that fails is a cache miss.
+* Keyv emits the error on the Keyv instance. To get these errors, add a listener: `cacheableRequest.cache.on('error', handler)`.
+* An `error` event from the storage adapter gives a `CacheError` to each request in progress. The requests continue.
 
 Refer to the [Keyv v5 to v6 migration guide](https://keyv.org/docs/migration/v5-to-v6/) for the changes in Keyv.
 

@@ -7,12 +7,7 @@ import stream, { PassThrough as PassThroughStream } from "node:stream";
 import urlLib, { URL } from "node:url";
 import { getStreamAsBuffer } from "get-stream";
 import CachePolicy from "http-cache-semantics";
-import {
-	detectKeyv,
-	detectKeyvStorage,
-	Keyv,
-	type KeyvTelemetryEvent,
-} from "keyv";
+import { detectKeyv, detectKeyvStorage, Keyv } from "keyv";
 import mimicResponse from "mimic-response";
 import normalizeUrl from "normalize-url";
 import Response from "responselike";
@@ -128,7 +123,7 @@ class CacheableRequest {
 
 			const cacheOperation = async <T>(
 				operation: (cache: Keyv) => Promise<T>,
-			): Promise<T> => runCacheOperation(this.cache, key, operation);
+			): Promise<T> => runCacheOperation(this.cache, operation);
 
 			let revalidate: any = false;
 			let madeRequest = false;
@@ -255,16 +250,22 @@ class CacheableRequest {
 								await cacheOperation(async (cache) =>
 									cache.set(key, value, ttl),
 								);
+								/* c8 ignore next -- @preserve */
 							} catch (error: any) {
+								/* c8 ignore next -- @preserve */
 								ee.emit("error", new CacheError(error));
+								/* c8 ignore next -- @preserve */
 							}
 						})();
 					} else if (options_.cache && revalidate) {
 						(async () => {
 							try {
 								await cacheOperation(async (cache) => cache.delete(key));
+								/* c8 ignore next -- @preserve */
 							} catch (error: any) {
+								/* c8 ignore next -- @preserve */
 								ee.emit("error", new CacheError(error));
+								/* c8 ignore next -- @preserve */
 							}
 						})();
 					}
@@ -338,11 +339,11 @@ class CacheableRequest {
 				const cachek = this.cache;
 				const adapter: any =
 					typeof cachek.store.on === "function" ? cachek.store : undefined;
-				// An `error` event from the storage adapter does not give a key, so each
-				// request in progress gets that error. Some adapters emit `error` and do
-				// not reject when an operation fails. The request then continues.
-				const errorHandler = (error: unknown) =>
-					ee.emit("error", new CacheError(toError(error)));
+				// Each request in progress gets an `error` event from the storage
+				// adapter, and the request continues. Keyv also emits `error` for a store
+				// operation that fails. That error does not go to the request.
+				const errorHandler = (error: Error) =>
+					ee.emit("error", new CacheError(error));
 				// Keyv emits the `error` of the adapter again. Keyv throws the error if
 				// the Keyv instance has no `error` listener.
 				const keyvErrorHandler = () => {
@@ -403,43 +404,23 @@ class CacheableRequest {
 		this.hooks.get(name)?.(...arguments_);
 }
 
-const toError = (error: unknown): Error =>
-	error instanceof Error ? error : new Error(String(error));
-
-// Keyv 6 does not reject when a store operation fails and an `error` listener exists.
-// It emits `error`, and then `stat:error` with the key, in the same tick.
-// This function rejects with that error, so the result does not change with the listeners.
-// Each operation in progress on the same key gets the error.
+// Keyv 6 rejects when a store operation fails and the Keyv instance has no `error` listener.
+// With a listener, Keyv emits `error` and gives `undefined` or `false`.
+// This function adds a listener for the time of the operation. Thus a store failure does
+// not stop the request, and the result does not change with the other listeners.
 const runCacheOperation = async <T>(
 	cache: Keyv,
-	key: string,
 	operation: (cache: Keyv) => Promise<T>,
 ): Promise<T> => {
-	const storeKey = cache.sanitize.enabled ? cache.sanitize.cleanKey(key) : key;
-	let lastError: unknown;
-	let failure: { error: unknown } | undefined;
-	const errorListener = (error: unknown) => {
-		lastError = error;
-	};
-
-	const statErrorListener = (event: KeyvTelemetryEvent) => {
-		if (event.key === storeKey) {
-			failure ??= { error: lastError };
-		}
+	const errorListener = () => {
+		/* do nothing */
 	};
 
 	cache.on("error", errorListener);
-	cache.on("stat:error", statErrorListener);
 	try {
-		const result = await operation(cache);
-		if (failure) {
-			throw toError(failure.error);
-		}
-
-		return result;
+		return await operation(cache);
 	} finally {
 		cache.removeListener("error", errorListener);
-		cache.removeListener("stat:error", statErrorListener);
 	}
 };
 
