@@ -225,22 +225,25 @@ importers:
       '@cacheable/utils':
         specifier: workspace:^
         version: link:../utils
+      hookified:
+        specifier: ^3.0.4
+        version: 3.3.0
       keyv:
-        specifier: ^5.6.0
-        version: 5.6.0
+        specifier: ^6.2.0
+        version: 6.2.0
     devDependencies:
       '@keyv/redis':
-        specifier: ^5.1.6
-        version: 5.1.6(keyv@5.6.0)
+        specifier: ^6.2.0
+        version: 6.2.0(@opentelemetry/api@1.9.0)(keyv@6.2.0)
       cache-manager-redis-yet:
         specifier: ^5.1.5
         version: 5.1.5
       cacheable:
         specifier: workspace:^
         version: link:../cacheable
-      keyv-v6:
-        specifier: npm:keyv@^6.2.0
-        version: keyv@6.2.0
+      keyv-v5:
+        specifier: npm:keyv@^5.6.0
+        version: keyv@5.6.0
       tsdown:
         specifier: ^0.23.0
         version: 0.23.0(@arethetypeswrong/core@0.18.5)(publint@0.3.24)(tsx@4.23.15)(typescript@7.0.2)
@@ -1206,12 +1209,6 @@ packages:
     peerDependencies:
       keyv: ^6.2.0
 
-  '@keyv/redis@5.1.6':
-    resolution: {integrity: sha512-eKvW6pspvVaU5dxigaIDZr635/Uw6urTXL3gNbY9WTR8d3QigZQT+r8gxYSEOsw4+1cCBsC4s7T2ptR0WC9LfQ==}
-    engines: {node: '>= 18'}
-    peerDependencies:
-      keyv: ^5.6.0
-
   '@keyv/redis@6.2.0':
     resolution: {integrity: sha512-BIvpABeo5ixNU2bhlJDQHMNXNt0UcoTUZXcMzDISfcDuLcHvhENNYk+MsGWXtcTd8YkS4fnrWA4pVjMWQ9RvfQ==}
     engines: {node: '>= 22.19.0'}
@@ -1313,10 +1310,6 @@ packages:
   '@redis/client@1.6.0':
     resolution: {integrity: sha512-aR0uffYI700OEEH4gYnitAnv3vzVGXCFvYfdpu/CJKvk4pHfLPEy/JSZyrpQ+15WhXe1yJRXLtfQ84s4mEXnPg==}
     engines: {node: '>=14'}
-
-  '@redis/client@5.10.0':
-    resolution: {integrity: sha512-JXmM4XCoso6C75Mr3lhKA3eNxSzkYi3nCzxDIKY+YOszYsJjuKbFgVtguVPbLMOttN4iu2fXoc2BGhdnYhIOxA==}
-    engines: {node: '>= 18'}
 
   '@redis/client@6.2.1':
     resolution: {integrity: sha512-LzxBY7SIBvvJiyCgcaJZZakE3fJrZZ++i24+EDW9fKpCl68D35uJcKFpZZwCfOoG9WZTbyZlMzMeM0gtOAMU9Q==}
@@ -4791,13 +4784,6 @@ snapshots:
       hookified: 3.3.0
       keyv: 6.2.0
 
-  '@keyv/redis@5.1.6(keyv@5.6.0)':
-    dependencies:
-      '@redis/client': 5.10.0
-      cluster-key-slot: 1.1.2
-      hookified: 1.15.1
-      keyv: 5.6.0
-
   '@keyv/redis@6.2.0(@opentelemetry/api@1.9.0)(keyv@6.2.0)':
     dependencies:
       '@redis/client': 6.4.0(@opentelemetry/api@1.9.0)
@@ -4913,10 +4899,6 @@ snapshots:
       cluster-key-slot: 1.1.2
       generic-pool: 3.9.0
       yallist: 4.0.0
-
-  '@redis/client@5.10.0':
-    dependencies:
-      cluster-key-slot: 1.1.2
 
   '@redis/client@6.2.1(@opentelemetry/api@1.9.0)':
     dependencies:

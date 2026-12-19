@@ -19,6 +19,15 @@ describe("init", () => {
 		expect(cache).toBeDefined();
 	});
 
+	it("the default store does not serialize the value", async () => {
+		const cache = createCache();
+		const value = { map: new Map([["a", 1]]) };
+
+		await cache.set(data.key, value);
+
+		await expect(cache.get(data.key)).resolves.toBe(value);
+	});
+
 	it("default ttl", async () => {
 		const cache = createCache({ ttl });
 		await cache.set(data.key, data.value);

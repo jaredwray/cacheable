@@ -20,6 +20,29 @@ We moved to using [Keyv](https://keyv.org/) which are more actively maintained a
 
 A special thanks to [Tim Phan](https://github.com/timphandev) who took `cache-manager` v5 and ported it to [Keyv](https://keyv.org/) which is the foundation of v6. 🎉 Another special thanks to [Doug Ayers](https://github.com/douglascayers) who wrote `promise-coalesce` which was used in v5 and now embedded in v6.
 
+# Migration from v7 to v8
+
+`v8` uses [Keyv](https://keyv.org) version 6. Refer to the [Keyv v5 to v6 migration guide](https://keyv.org/docs/migration/v5-to-v6/) for the changes in Keyv. These changes apply to `cache-manager`:
+
+* **Node.js**: Node.js 22.19 or later is necessary.
+* **Stores**: The `stores` option has the Keyv 6 type. Use Keyv 6 instances with Keyv 6 storage adapters, for example `@keyv/redis` 6. A Keyv 5 instance operates as in `v7`, but TypeScript does not accept it without a cast.
+* **Store errors**: Keyv 6 throws the error of a store when the Keyv instance has no `error` listener. `createCache()` adds an `error` listener to each store. Thus a store failure does not reject `set()`, `mset()`, `del()`, `mdel()`, `clear()`, or `wrap()`, as in `v7`. To get the error, add a listener to the store: `keyv.on('error', handler)`. A method rejects only when the Keyv instance throws the error, for example when you set `keyv.throwOnEmitError = true`. This property replaces `throwOnErrors` of Keyv 5. The listener stays on the Keyv instance. Thus other code that uses the same instance also gets no thrown error for a store failure.
+* **Serialization**: Keyv 6 has no `serialize` and `deserialize` properties. To store each value with no serialization, use `new Keyv({ serialization: false })`. With the default JSON serialization, a `Map` or a `Uint8Array` does not come back as the same type.
+* **Events for a read that fails**: Keyv 6 catches the error of a store read. Thus the cache does not emit the `ttl` event with an `error` for `ttl()`. The cache does not emit the `mget` event with an `error` when `getMany()` of the store fails. The store emits `error`.
+* **`disconnect()`**: When the `disconnect()` function of a store fails, `disconnect()` does not reject. The store emits `error`. In `v7`, `disconnect()` rejected.
+* **Empty key**: Keyv 6 does not store an entry for the key `''`. `set('', value)` resolves, but `get('')` returns `undefined`. In `v7`, the cache stored the entry.
+* **Namespace**: Keyv 6 has no default namespace. Keyv 5 used the namespace `keyv` and stored the key `foo` as `keyv:foo`. Thus `cache.stores[0].namespace` of the default store is `undefined`. A store with no namespace does not find the entries that `v7` wrote. Refer to the Keyv migration guide for the key layout of your storage adapter.
+* **Default store**: `cache.stores[0].store` of the default store is a `KeyvMemoryAdapter`. In `v7`, it was a `Map`.
+* **Asynchronous writes**: Keyv 6 does more asynchronous steps for a write. With `nonBlocking: true`, a read that immediately follows `mset()` or `mdel()` can complete before the write, also for a store in memory. After a background refresh in `wrap()`, the subsequent `wrap()` call can return the old value one more time.
+* **`wrap()` with `raw: true`**: The return type is `KeyvValue<T> | undefined`. Keyv 6 removed the `StoredDataRaw` type. The object has the same `value` and `expires` properties.
+* **`KeyvAdapter`**: This class is now a Keyv 6 storage adapter and extends `Hookified`. Use it with a Keyv 6 instance. Do not use it as the store of a Keyv 5 instance.
+  * The third argument of `set()` is the absolute expiry time, in milliseconds since the Unix epoch. In `v7`, it was a time to live. The adapter gives the time that remains to the legacy store as the time to live.
+  * `setMany()` and `hasMany()` are new. `deleteMany()` returns one boolean for each key.
+  * The adapter adds the namespace of Keyv to each key as `namespace:key`, as Keyv 5 did. To read the entries that `v7` wrote with no explicit namespace, set `namespace: 'keyv'` on the Keyv instance.
+  * The `opts` property is removed.
+
+`set()`, `mset()`, and `wrap()` remove the key when the time to live is below zero. In `v7`, Keyv 5 gave such an entry an expiry time in the past. Keyv 6 itself gives no expiry to such an entry.
+
 # Migration from v6 to v7
 
 `v7` has only one breaking change which is changing the return type from `null` to `undefined` when there is no data to return. This is to align with the [Keyv](https://keyv.org) API and to make it more consistent with the rest of the methods. Below is an example of how to migrate from `v6` to `v7`:
@@ -70,15 +93,13 @@ const cache = createCache({
 });
 ```
 
-When doing in memory caching and getting errors on `symbol` or if the object is coming back wrong like on `Uint8Array` you will want to set the `serialization` and `deserialization` options in Keyv to `undefined` as it will try to do json serialization. 
+When doing in memory caching and getting errors on `symbol` or if the object is coming back wrong like on `Uint8Array`, set the `serialization` option of Keyv to `false`. Without this option, Keyv does JSON serialization.
 
 ```ts
 import { createCache } from "cache-manager";
 import { Keyv } from "keyv";
 
-const keyv = new Keyv();
-keyv.serialize = undefined;
-keyv.deserialize = undefined;
+const keyv = new Keyv({ serialization: false });
 
 const memoryCache = createCache({
 	stores: [keyv],
@@ -563,7 +584,7 @@ await cache.set('key-2', 'value 2');
 const store = cache.stores[1];
 
 if(store?.iterator) {
-  for await (const [key, value] of store.iterator({})) {
+  for await (const [key, value] of store.iterator()) {
     console.log(key, value);
   }
 }

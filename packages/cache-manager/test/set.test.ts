@@ -26,6 +26,35 @@ describe("set", () => {
 		await expect(cache.get(data.key)).resolves.toEqual(data.value);
 	});
 
+	it("a ttl of zero keeps the value with no expiry", async () => {
+		const cache = createCache({ stores: [keyv], ttl });
+
+		await cache.set(data.key, data.value, 0);
+
+		await expect(cache.get(data.key)).resolves.toEqual(data.value);
+		await expect(cache.ttl(data.key)).resolves.toBeUndefined();
+	});
+
+	it("a ttl below zero removes the key", async () => {
+		await cache.set(data.key, data.value, ttl);
+
+		await expect(cache.set(data.key, "new value", -1)).resolves.toEqual(
+			"new value",
+		);
+
+		await expect(cache.get(data.key)).resolves.toBeUndefined();
+		await expect(keyv.has(data.key)).resolves.toBe(false);
+	});
+
+	it("a default ttl below zero removes the key", async () => {
+		await keyv.set(data.key, data.value, ttl);
+		const cache = createCache({ stores: [keyv], ttl: -1 });
+
+		await cache.set(data.key, "new value");
+
+		await expect(cache.get(data.key)).resolves.toBeUndefined();
+	});
+
 	it("error", async () => {
 		const error = new Error("set error");
 		keyv.set = () => {

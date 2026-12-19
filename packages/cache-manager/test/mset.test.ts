@@ -27,6 +27,49 @@ describe("mset", () => {
 		await expect(cache.get(list[0].key)).resolves.toEqual(list[0].value);
 	});
 
+	it("a ttl below zero removes the key and keeps the other keys", async () => {
+		const [expired, noTtl, live] = [
+			faker.string.alpha(20),
+			faker.string.alpha(20),
+			faker.string.alpha(20),
+		];
+		await cache.mset([
+			{ key: expired, value: "old", ttl: 60_000 },
+			{ key: noTtl, value: "old", ttl: 60_000 },
+		]);
+
+		await cache.mset([
+			{ key: expired, value: "new", ttl: -1 },
+			{ key: noTtl, value: "new" },
+			{ key: live, value: "new", ttl: 60_000 },
+		]);
+
+		await expect(cache.mget([expired, noTtl, live])).resolves.toEqual([
+			undefined,
+			"new",
+			"new",
+		]);
+	});
+
+	it("the last entry of a repeated key gives the result", async () => {
+		const [liveLast, expiredLast] = [
+			faker.string.alpha(20),
+			faker.string.alpha(20),
+		];
+
+		await cache.mset([
+			{ key: liveLast, value: "first", ttl: -1 },
+			{ key: liveLast, value: "last" },
+			{ key: expiredLast, value: "first" },
+			{ key: expiredLast, value: "last", ttl: -1 },
+		]);
+
+		await expect(cache.mget([liveLast, expiredLast])).resolves.toEqual([
+			"last",
+			undefined,
+		]);
+	});
+
 	it("should work blocking", async () => {
 		const list = [
 			{ key: faker.string.alpha(20), value: faker.string.sample() },
