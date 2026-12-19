@@ -542,8 +542,11 @@ test("cacheableRequest adds one error listener to the storage adapter for the re
 	// A Node.js EventEmitter gives a warning when it has more than 10 listeners.
 	const adapter = Object.assign(new EventEmitter(), {
 		capabilities: { expires: true },
-		async get() {
-			await slowRead;
+		async get(key: string) {
+			// The read of the first request is not slow.
+			if (!key.includes("shared0")) {
+				await slowRead;
+			}
 		},
 		async set() {
 			return true;
@@ -565,9 +568,12 @@ test("cacheableRequest adds one error listener to the storage adapter for the re
 			}),
 	);
 	expect(adapter.listenerCount("error")).toBe(baseline + 1);
+	// The first request gets its response. The listener stays for the other two.
+	expect((await responses[0]).statusCode).toBe(200);
+	expect(adapter.listenerCount("error")).toBe(baseline + 1);
 	adapter.emit("error", new Error("Fail"));
 	// Each request in progress gets the error of the adapter.
-	expect(errors).toHaveLength(3);
+	expect(errors).toHaveLength(2);
 	expect(errors.every((error) => error instanceof CacheError)).toBe(true);
 	continueRead();
 	for (const response of await Promise.all(responses)) {
@@ -575,6 +581,46 @@ test("cacheableRequest adds one error listener to the storage adapter for the re
 	}
 
 	expect(adapter.listenerCount("error")).toBe(baseline);
+});
+
+test("cacheableRequest listens to a storage adapter that replaces the adapter of a request in progress", async () => {
+	let continueRead = () => {};
+	const slowRead = new Promise<void>((resolve) => {
+		continueRead = resolve;
+	});
+	const createAdapter = (read: () => Promise<void>) =>
+		Object.assign(new EventEmitter(), {
+			capabilities: { expires: true },
+			get: read,
+			async set() {
+				return true;
+			},
+			async delete() {
+				return true;
+			},
+			async clear() {},
+		});
+	const keyv = new Keyv({ store: createAdapter(async () => slowRead) });
+	const cacheableRequest = new CacheableRequest(request, keyv).request();
+	const get = (path: string, errors: any[]) =>
+		new Promise<any>((resolve) => {
+			cacheableRequest(`${s.url}${path}`, resolve)
+				.on("error", (error: any) => errors.push(error))
+				.on("request", (request_: any) => request_.end());
+		});
+	const firstErrors: any[] = [];
+	const first = get("/?case=replaced0", firstErrors);
+	const adapter = createAdapter(async () => slowRead);
+	keyv.store = adapter;
+	const secondErrors: any[] = [];
+	const second = get("/?case=replaced1", secondErrors);
+	adapter.emit("error", new Error("Fail"));
+	expect(firstErrors).toEqual([]);
+	expect(secondErrors).toHaveLength(1);
+	expect(secondErrors[0]).toBeInstanceOf(CacheError);
+	continueRead();
+	expect((await first).statusCode).toBe(200);
+	expect((await second).statusCode).toBe(200);
 });
 
 const listenerCounts = (keyv: Keyv) => ({
