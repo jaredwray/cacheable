@@ -118,6 +118,92 @@ describe("Keyv Cacheable Memory", () => {
 		const keyv = createKeyv({ ttl: 1000, lruSize: 1000 });
 		expect(keyv).toBeDefined();
 		expect(keyv.store).toBeInstanceOf(KeyvCacheableMemory);
-		expect(keyv.store.opts.ttl).toBe(1000);
+		expect((keyv.store as KeyvCacheableMemory).opts.ttl).toBe(1000);
+	});
+});
+
+describe("Keyv Cacheable Memory - Keyv 6 storage adapter", () => {
+	const hour = 60 * 60 * 1000;
+
+	test("set() uses the third argument as an absolute expiry time", async () => {
+		const adapter = new KeyvCacheableMemory();
+		const expires = Date.now() + hour;
+		expect(await adapter.set("key", "value", expires)).toBe(true);
+		expect(adapter.store.getRaw("key")?.expires).toBe(expires);
+	});
+
+	test("set() uses the default ttl of the store when Keyv gives no expiry time", async () => {
+		const keyv = createKeyv({ ttl: "1h" });
+		const before = Date.now();
+		await keyv.set("key", "value");
+		const expires = (keyv.store as KeyvCacheableMemory).store.getRaw("key")
+			?.expires as number;
+		expect(expires).toBeGreaterThanOrEqual(before + hour);
+		expect(expires).toBeLessThanOrEqual(Date.now() + hour);
+	});
+
+	test("setMany() gives one result and one expiry time for each entry", async () => {
+		const keyv = createKeyv();
+		const before = Date.now();
+		const results = await keyv.setMany([
+			{ key: "ttl", value: "value", ttl: hour },
+			{ key: "no-ttl", value: "value" },
+		]);
+		expect(results).toEqual([true, true]);
+		const { store } = keyv.store as KeyvCacheableMemory;
+		const expires = store.getRaw("ttl")?.expires as number;
+		expect(expires).toBeGreaterThanOrEqual(before + hour);
+		expect(expires).toBeLessThanOrEqual(Date.now() + hour);
+		expect(store.getRaw("no-ttl")?.expires).toBeUndefined();
+		expect(await keyv.get(["ttl", "no-ttl"])).toEqual(["value", "value"]);
+	});
+
+	test("delete() and deleteMany() give one result for each key", async () => {
+		const keyv = createKeyv();
+		await keyv.setMany([
+			{ key: "key1", value: "value1" },
+			{ key: "key2", value: "value2" },
+			{ key: "key3", value: "value3" },
+		]);
+		expect(await keyv.delete("key1")).toBe(true);
+		expect(await keyv.deleteMany(["key2", "key3"])).toEqual([true, true]);
+		expect(await keyv.get(["key1", "key2", "key3"])).toEqual([
+			undefined,
+			undefined,
+			undefined,
+		]);
+	});
+
+	test("hasMany() gives one result for each key when Keyv does not check the expiry time", async () => {
+		const keyv = new Keyv({
+			store: new KeyvCacheableMemory(),
+			checkExpired: false,
+		});
+		await keyv.set("key", "value");
+		expect(await keyv.hasMany(["key", "missing"])).toEqual([true, false]);
+	});
+
+	test("createKeyv() stores a value without serialization", async () => {
+		const keyv = createKeyv();
+		const value = new Map([["a", 10n]]);
+		await keyv.set("key", value);
+		expect(await keyv.get("key")).toEqual(value);
+	});
+
+	test("sends the error event of each namespace store to the Keyv instance", async () => {
+		const keyv = createKeyv({ namespace: "ns1" });
+		const errors: Error[] = [];
+		keyv.on("error", (error: Error) => {
+			errors.push(error);
+		});
+		const adapter = keyv.store as KeyvCacheableMemory;
+		// The LRU size limit is the only error that the memory store emits.
+		adapter.store.lruSize = 2 ** 25;
+		keyv.namespace = "ns2";
+		adapter.store.lruSize = 2 ** 25;
+		expect(errors.map((error) => error.message)).toEqual([
+			"LRU size cannot be larger than 16777216 due to Map limitations.",
+			"LRU size cannot be larger than 16777216 due to Map limitations.",
+		]);
 	});
 });

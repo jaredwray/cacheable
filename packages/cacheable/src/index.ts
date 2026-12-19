@@ -18,12 +18,7 @@ import {
 	wrap,
 } from "@cacheable/utils";
 import { type HookFn, Hookified, type IHook } from "hookified";
-import {
-	Keyv,
-	type KeyvEntry,
-	type KeyvStoreAdapter,
-	type StoredDataRaw,
-} from "keyv";
+import { Keyv, type KeyvEntry } from "keyv";
 import { CacheableEvents, CacheableHooks } from "./enums.js";
 import { CacheableSync, CacheableSyncEvents } from "./sync.js";
 import type {
@@ -33,9 +28,11 @@ import type {
 	CacheableOptions,
 	CacheableSecondarySetsPrimaryItem,
 	CacheableSetItem,
+	CacheableStore,
 	GetOptions,
 	GetOrSetFunctionOptions,
 	SetOptions,
+	StoredDataRaw,
 	WrapFunctionOptions,
 } from "./types.js";
 
@@ -69,6 +66,25 @@ export type CacheableHookHandlerMap = {
 	) => void | Promise<void>;
 };
 
+/**
+ * Reads the raw entry of a key from a store. Keyv 6 types the result as an entry or a string.
+ * Keyv gives an entry for each value that it wrote.
+ */
+const getStoreRaw = async <T>(
+	store: Keyv,
+	key: string,
+): Promise<StoredDataRaw<T>> =>
+	(await store.getRaw<T>(key)) as StoredDataRaw<T>;
+
+/**
+ * Reads the raw entries of many keys from a store. See {@link getStoreRaw}.
+ */
+const getStoreManyRaw = async <T>(
+	store: Keyv,
+	keys: string[],
+): Promise<Array<StoredDataRaw<T>>> =>
+	(await store.getManyRaw<T>(keys)) as Array<StoredDataRaw<T>>;
+
 type PrimaryBackfillPhase = "pending" | "hook" | "writing" | "done";
 
 type PrimaryBackfillController = {
@@ -81,6 +97,7 @@ type PrimaryBackfillController = {
 
 export class Cacheable extends Hookified {
 	private static _instance?: Cacheable;
+	private readonly _forwardedStores = new WeakSet<Keyv>();
 	private _primary: Keyv = createKeyv();
 	private _secondary: Keyv | undefined;
 	private _nonBlocking = false;
@@ -104,6 +121,8 @@ export class Cacheable extends Hookified {
 
 		if (options?.primary) {
 			this.setPrimary(options.primary);
+		} else {
+			this.forwardErrors(this._primary);
 		}
 
 		if (options?.secondary) {
@@ -263,7 +282,7 @@ export class Cacheable extends Hookified {
 	 * @param {Keyv} primary The primary store for the cacheable instance
 	 */
 	public set primary(primary: Keyv) {
-		this._primary = primary;
+		this._primary = this.createStore(primary);
 		this._tags = this.createCacheTags();
 	}
 
@@ -281,7 +300,7 @@ export class Cacheable extends Hookified {
 	 * @returns {void}
 	 */
 	public set secondary(secondary: Keyv | undefined) {
-		this._secondary = secondary;
+		this._secondary = secondary ? this.createStore(secondary) : undefined;
 		this._tags = this.createCacheTags();
 	}
 
@@ -452,6 +471,47 @@ export class Cacheable extends Hookified {
 	}
 
 	/**
+	 * Gives the Keyv instance for a store. If the store is a storage adapter, this makes a Keyv
+	 * instance for it. The `error` event of the Keyv instance goes to this instance.
+	 * @param {CacheableStore} store A Keyv instance or a storage adapter
+	 * @returns {Keyv} The Keyv instance
+	 * @throws {TypeError} If the store is a Keyv instance of a version before 6
+	 */
+	private createStore(store: CacheableStore): Keyv {
+		// A Keyv instance of a version before 6 has this method. Keyv 6 uses such an instance as
+		// a storage adapter and encodes each value two times.
+		if (
+			typeof (store as { generateIterator?: unknown }).generateIterator ===
+			"function"
+		) {
+			throw new TypeError(
+				"The store is a Keyv instance of a version before 6. Use a Keyv 6 instance or a Keyv storage adapter.",
+			);
+		}
+
+		const keyv = isKeyvInstance(store) ? (store as Keyv) : new Keyv(store);
+		this.forwardErrors(keyv);
+		return keyv;
+	}
+
+	/**
+	 * Sends the `error` event of a Keyv instance to this instance. Keyv 6 throws the error when it
+	 * emits `error` and no listener exists. This adds only one listener for each Keyv instance.
+	 * @param {Keyv} keyv The Keyv instance
+	 * @returns {void}
+	 */
+	private forwardErrors(keyv: Keyv): void {
+		if (this._forwardedStores.has(keyv)) {
+			return;
+		}
+
+		this._forwardedStores.add(keyv);
+		keyv.on("error", (error: unknown) => {
+			this.emit(CacheableEvents.ERROR, error);
+		});
+	}
+
+	/**
 	 * Creates the tag service backed by the secondary store when one is configured, otherwise the
 	 * primary store, preserving the enabled state of any previous service and reporting
 	 * non-blocking failures as error events.
@@ -468,42 +528,22 @@ export class Cacheable extends Hookified {
 
 	/**
 	 * Sets the primary store for the cacheable instance
-	 * @param {Keyv | KeyvStoreAdapter} primary The primary store for the cacheable instance
+	 * @param {CacheableStore} primary The primary store for the cacheable instance
 	 * @returns {void}
 	 */
-	public setPrimary(primary: Keyv | KeyvStoreAdapter): void {
-		if (isKeyvInstance(primary)) {
-			// If the primary is already a Keyv instance, we can use it directly
-			this._primary = primary as Keyv;
-		} else {
-			this._primary = new Keyv(primary as KeyvStoreAdapter);
-		}
-
-		/* v8 ignore next -- @preserve */
-		this._primary.on("error", (error: unknown) => {
-			this.emit(CacheableEvents.ERROR, error);
-		});
+	public setPrimary(primary: CacheableStore): void {
+		this._primary = this.createStore(primary);
 
 		this._tags = this.createCacheTags();
 	}
 
 	/**
 	 * Sets the secondary store for the cacheable instance. If it is set to undefined then the secondary store is disabled.
-	 * @param {Keyv | KeyvStoreAdapter} secondary The secondary store for the cacheable instance
+	 * @param {CacheableStore} secondary The secondary store for the cacheable instance
 	 * @returns {void}
 	 */
-	public setSecondary(secondary: Keyv | KeyvStoreAdapter): void {
-		if (isKeyvInstance(secondary)) {
-			// If the secondary is already a Keyv instance, we can use it directly
-			this._secondary = secondary as Keyv;
-		} else {
-			this._secondary = new Keyv(secondary as KeyvStoreAdapter);
-		}
-
-		/* v8 ignore next -- @preserve */
-		this._secondary.on("error", (error: unknown) => {
-			this.emit(CacheableEvents.ERROR, error);
-		});
+	public setSecondary(secondary: CacheableStore): void {
+		this._secondary = this.createStore(secondary);
 
 		this._tags = this.createCacheTags();
 	}
@@ -559,7 +599,7 @@ export class Cacheable extends Hookified {
 
 		try {
 			await this.hook(CacheableHooks.BEFORE_GET, key);
-			result = await this._primary.getRaw(key);
+			result = await getStoreRaw<T>(this._primary, key);
 			// biome-ignore lint/suspicious/noImplicitAnyLet: allowed
 			let ttl;
 			// Emit cache hit or miss for primary store
@@ -670,7 +710,7 @@ export class Cacheable extends Hookified {
 
 		try {
 			await this.hook(CacheableHooks.BEFORE_GET_MANY, keys);
-			result = await this._primary.getManyRaw(keys);
+			result = await getStoreManyRaw<T>(this._primary, keys);
 			// Emit cache hits and misses for primary store
 			for (const [i, key] of keys.entries()) {
 				if (result[i]) {
@@ -1097,8 +1137,7 @@ export class Cacheable extends Hookified {
 		const promises = [];
 		if (this.stats.enabled) {
 			// Use the raw entry, because a cached value can be falsy or undefined.
-			// Use get() and not getRaw(), because get() catches a store error.
-			const statResult = await this._primary.get<unknown>(key, { raw: true });
+			const statResult = await getStoreRaw<unknown>(this._primary, key);
 			if (statResult !== undefined) {
 				this.stats.decreaseKSize(key);
 				this.stats.decreaseVSize(statResult.value);
@@ -1157,7 +1196,7 @@ export class Cacheable extends Hookified {
 		await primaryBackfillBarrier;
 		if (this.stats.enabled) {
 			// Use the raw entries, because a cached value can be undefined.
-			const statResults = await this._primary.getManyRaw<unknown>(keys);
+			const statResults = await getStoreManyRaw<unknown>(this._primary, keys);
 			for (const [index, key] of keys.entries()) {
 				// Skip a key that is not in the cache. Size only the value of this key.
 				const statResult = statResults[index];
@@ -1172,7 +1211,9 @@ export class Cacheable extends Hookified {
 			}
 		}
 
-		const result = await this._primary.deleteMany(keys);
+		// The result is `true` only if the primary store gives `true` for each key.
+		const results = await this._primary.deleteMany(keys);
+		const result = results.every(Boolean);
 		if (this._secondary) {
 			if (nonBlocking) {
 				// Catch any errors to avoid unhandled promise rejections
@@ -1551,7 +1592,7 @@ export class Cacheable extends Hookified {
 		  }
 		| undefined
 	> {
-		const secondaryResult = await secondary.getRaw<T>(key);
+		const secondaryResult = await getStoreRaw<T>(secondary, key);
 		if (secondaryResult?.value) {
 			// Emit cache hit for secondary store
 			this.emit(CacheableEvents.CACHE_HIT, {
@@ -1602,7 +1643,7 @@ export class Cacheable extends Hookified {
 		const controller = this.createPrimaryBackfill(key);
 		let secondaryResult: StoredDataRaw<T> | undefined;
 		try {
-			secondaryResult = await secondary.getRaw<T>(key);
+			secondaryResult = await getStoreRaw<T>(secondary, key);
 		} catch (error: unknown) {
 			this.discardPrimaryBackfill(controller);
 			throw error;
@@ -1654,7 +1695,7 @@ export class Cacheable extends Hookified {
 			}
 		}
 
-		const secondaryResults = await secondary.getManyRaw<T>(missingKeys);
+		const secondaryResults = await getStoreManyRaw<T>(secondary, missingKeys);
 
 		let secondaryIndex = 0;
 		for await (const [i, key] of keys.entries()) {
@@ -1740,7 +1781,8 @@ export class Cacheable extends Hookified {
 
 		let secondaryResults: Array<StoredDataRaw<T>>;
 		try {
-			secondaryResults = await secondary.getManyRaw<T>(
+			secondaryResults = await getStoreManyRaw<T>(
+				secondary,
 				missingItems.map((item) => item.key),
 			);
 		} catch (error: unknown) {
@@ -1909,7 +1951,14 @@ export {
 	wrap,
 	wrapSync,
 } from "@cacheable/utils";
-export { Keyv, KeyvHooks, type KeyvOptions, type KeyvStoreAdapter } from "keyv";
+export {
+	Keyv,
+	type KeyvBridgeStore,
+	KeyvHooks,
+	type KeyvOptions,
+	type KeyvStorageAdapter,
+	type KeyvStoreAdapter,
+} from "keyv";
 export { CacheableEvents, CacheableHooks } from "./enums.js";
 export {
 	CacheableSync,
@@ -1924,9 +1973,11 @@ export type {
 	CacheableOptions,
 	CacheableSecondarySetsPrimaryItem,
 	CacheableSetItem,
+	CacheableStore,
 	GetOptions,
 	GetOrSetFunctionOptions,
 	PerStoreTtl,
 	SetOptions,
+	StoredDataRaw,
 	WrapFunctionOptions,
 } from "./types.js";

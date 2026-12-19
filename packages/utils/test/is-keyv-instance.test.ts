@@ -1,4 +1,5 @@
 import { Keyv } from "keyv";
+import { Keyv as KeyvV5 } from "keyv-v5";
 import { describe, expect, test } from "vitest";
 import { isKeyvInstance } from "../src/is-keyv-instance.js";
 
@@ -11,26 +12,42 @@ describe("isKeyvInstance", () => {
 		expect(isKeyvInstance(keyv)).toBe(true);
 	});
 
-	test("returns true for object with all Keyv methods", () => {
-		// Arrange
-		const keyvLike = {
-			generateIterator: () => {},
-			get: () => {},
-			getMany: () => {},
-			set: () => {},
-			setMany: () => {},
-			delete: () => {},
-			deleteMany: () => {},
-			has: () => {},
-			hasMany: () => {},
-			clear: () => {},
-			disconnect: () => {},
-			serialize: () => {},
-			deserialize: () => {},
-		};
+	// The methods and properties of a Keyv 6 instance, as `detectKeyv` from `keyv` reads them.
+	const createKeyvLike = () => ({
+		get: () => {},
+		getMany: () => {},
+		getRaw: () => {},
+		getManyRaw: () => {},
+		set: () => {},
+		setMany: () => {},
+		setRaw: () => {},
+		setManyRaw: () => {},
+		delete: () => {},
+		deleteMany: () => {},
+		has: () => {},
+		hasMany: () => {},
+		clear: () => {},
+		disconnect: () => {},
+		iterator: () => {},
+		hooks: {},
+		stats: {},
+	});
+
+	test("returns true for a Keyv 6 instance from a different copy of the module", () => {
+		// Arrange: the object is not an `instanceof Keyv`, as with a second copy of `keyv`.
+		const keyvLike = createKeyvLike();
 
 		// Act & Assert
+		expect(keyvLike).not.toBeInstanceOf(Keyv);
 		expect(isKeyvInstance(keyvLike)).toBe(true);
+	});
+
+	test("returns false for a Keyv 5 instance", () => {
+		// Arrange
+		const keyv = new KeyvV5();
+
+		// Act & Assert
+		expect(isKeyvInstance(keyv)).toBe(false);
 	});
 
 	test("returns false for object missing some Keyv methods", () => {
@@ -48,21 +65,7 @@ describe("isKeyvInstance", () => {
 
 	test("returns false for object with non-function Keyv properties", () => {
 		// Arrange
-		const notKeyvLike = {
-			generateIterator: "not a function",
-			get: () => {},
-			getMany: () => {},
-			set: () => {},
-			setMany: () => {},
-			delete: () => {},
-			deleteMany: () => {},
-			has: () => {},
-			hasMany: () => {},
-			clear: () => {},
-			disconnect: () => {},
-			serialize: () => {},
-			deserialize: () => {},
-		};
+		const notKeyvLike = { ...createKeyvLike(), iterator: "not a function" };
 
 		// Act & Assert
 		expect(isKeyvInstance(notKeyvLike)).toBe(false);

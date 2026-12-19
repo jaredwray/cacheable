@@ -1730,13 +1730,19 @@ describe("Non-blocking error handling", () => {
 
 	test("should handle errors in non-blocking mode for setMany method", async () => {
 		const primary = new Keyv({ store: new KeyvCacheableMemory() });
-		const secondary = new Keyv();
-
-		// Make secondary operations throw an error
-		const mockSetMany = vi
-			.fn()
-			.mockRejectedValue(new Error("Secondary setMany error"));
-		secondary.set = mockSetMany;
+		// A secondary storage adapter where each write fails
+		const secondary = {
+			async get() {
+				return undefined;
+			},
+			async set() {
+				throw new Error("Secondary setMany error");
+			},
+			async delete() {
+				return true;
+			},
+			async clear() {},
+		};
 
 		const cache = new Cacheable({ primary, secondary, nonBlocking: true });
 		cache.on(CacheableEvents.ERROR, errorSpy);

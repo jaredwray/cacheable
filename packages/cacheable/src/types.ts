@@ -4,10 +4,27 @@ import type {
 	GetOrSetFunctionOptions as UtilsGetOrSetFunctionOptions,
 	WrapFunctionOptions as UtilsWrapFunctionOptions,
 } from "@cacheable/utils";
-import type { Keyv, KeyvStoreAdapter, StoredDataRaw } from "keyv";
+import type {
+	Keyv,
+	KeyvBridgeStore,
+	KeyvStorageAdapter,
+	KeyvValue,
+} from "keyv";
 import type { CacheableSync, CacheableSyncOptions } from "./sync.js";
 
 export type { PerStoreTtl } from "@cacheable/utils";
+
+/**
+ * The raw entry of a key: the value and the expiry time in milliseconds since the Unix epoch.
+ * `undefined` is a cache miss. Keyv 5 exported a type with this name. Keyv 6 does not.
+ */
+export type StoredDataRaw<T> = KeyvValue<T> | undefined;
+
+/**
+ * A store for the cacheable instance: a Keyv 6 instance, a Keyv 6 storage adapter, or a storage
+ * adapter with the Keyv 5 functions. Keyv 6 uses its bridge for a Keyv 5 storage adapter.
+ */
+export type CacheableStore = Keyv | KeyvStorageAdapter | KeyvBridgeStore;
 
 /**
  * Options for {@link Cacheable.getOrSet}. Extends the shared `GetOrSetFunctionOptions` from
@@ -60,11 +77,11 @@ export type CacheableOptions = {
 	/**
 	 * The primary store for the cacheable instance
 	 */
-	primary?: Keyv | KeyvStoreAdapter;
+	primary?: CacheableStore;
 	/**
 	 * The secondary store for the cacheable instance
 	 */
-	secondary?: Keyv | KeyvStoreAdapter;
+	secondary?: CacheableStore;
 	/**
 	 * Whether to enable statistics for the cacheable instance
 	 */

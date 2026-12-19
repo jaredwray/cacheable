@@ -522,10 +522,11 @@ export class CacheableMemory extends Hookified {
 
 	/**
 	 * Sets the values of the keys
-	 * @param {CacheableItem[]} items - The items to set
+	 * @param {Array<CacheableItem | CacheableMemoryHookItem>} items - The items to set. The `ttl` of an item
+	 * can be a number, a string, or a `SetOptions` object, as in `set()`.
 	 * @returns {void}
 	 */
-	public setMany(items: CacheableItem[]): void {
+	public setMany(items: Array<CacheableItem | CacheableMemoryHookItem>): void {
 		this.hookSync(CacheableMemoryHooks.BEFORE_SET_MANY, items);
 		for (const item of items) {
 			this.set(item.key, item.value, item.ttl);

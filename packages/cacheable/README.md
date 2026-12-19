@@ -26,6 +26,7 @@
 
 # Table of Contents
 * [Getting Started](#getting-started)
+* [v2 to v3 Changes](#v2-to-v3-changes)
 * [v1 to v2 Changes](#v1-to-v2-changes)
 * [Basic Usage](#basic-usage)
 * [Hooks and Events](#hooks-and-events)
@@ -400,18 +401,18 @@ The `hasMany` method returns an array of booleans in the same order as the input
 
 # Iteration on Primary and Secondary Stores
 
-The `Cacheable` class exposes both `primary` and `secondary` as [Keyv](https://keyv.org) instances. Keyv provides an `iterator()` async generator for walking every entry in a store, but **it is only available on stores that support iteration**. When a store does not support it, `keyv.iterator` is `undefined`, so you must feature-check it before calling.
+The `Cacheable` class exposes both `primary` and `secondary` as [Keyv](https://keyv.org) instances. Keyv provides an `iterator()` async generator for walking every entry in a store, but **it only gives entries for stores that support iteration**. In Keyv 6, `iterator` is always a function. When a store does not support iteration, `iterator()` gives no entries.
 
-Keyv enables `iterator()` for:
+`iterator()` gives entries for:
 
 - A plain `new Keyv()` whose store is a `Map` (the Keyv default), and
 - The server-backed adapters Keyv recognizes as iterable: `@keyv/redis`, `@keyv/valkey`, `@keyv/mongo`, `@keyv/sqlite`, `@keyv/postgres`, `@keyv/mysql`, and `@keyv/etcd`.
 
-> **Heads up:** Cacheable's *default* primary store is the high-performance in-memory store from [`@cacheable/memory`](https://cacheable.org/docs/memory/) (created with `createKeyv()`). It is neither a raw `Map` nor one of the recognized adapters, so `cache.primary.iterator` is `undefined`. See [Iterating the default in-memory primary](#iterating-the-default-in-memory-primary) for how to walk it.
+> **Heads up:** Cacheable's *default* primary store is the high-performance in-memory store from [`@cacheable/memory`](https://cacheable.org/docs/memory/) (created with `createKeyv()`). It is neither a raw `Map` nor one of the recognized adapters, so `cache.primary.iterator()` gives no entries. See [Iterating the default in-memory primary](#iterating-the-default-in-memory-primary) for how to walk it.
 
 **Important Notes:**
 
-- Always check that `iterator` exists before using it — it is `undefined` on stores that don't support iteration.
+- You cannot use `iterator` to find out if a store supports iteration. It is always a function, and it gives no entries on stores that don't support iteration.
 - The iterator filters by namespace, skips expired entries (deleting them), and deserializes values for you.
 - **Performance Warning:** Iterating can be expensive on large datasets (for example, `@keyv/redis` uses `SCAN` under the hood). Avoid it on hot paths.
 
@@ -429,7 +430,7 @@ const cache = new Cacheable({ secondary });
 await cache.set('user:1', { name: 'Alice', role: 'admin' });
 await cache.set('user:2', { name: 'Bob', role: 'user' });
 
-if (cache.secondary?.iterator) {
+if (cache.secondary) {
     for await (const [key, value] of cache.secondary.iterator()) {
         console.log(`${key}:`, value);
     }
@@ -449,16 +450,14 @@ const cache = new Cacheable({ primary: new Keyv() });
 await cache.set('user:1', { name: 'Alice' });
 await cache.set('user:2', { name: 'Bob' });
 
-if (cache.primary.iterator) {
-    for await (const [key, value] of cache.primary.iterator()) {
-        console.log(`${key}:`, value);
-    }
+for await (const [key, value] of cache.primary.iterator()) {
+    console.log(`${key}:`, value);
 }
 ```
 
 ### Iterating the default in-memory primary
 
-The default primary from `@cacheable/memory` does not provide a Keyv `iterator()`. To walk it, reach the underlying `CacheableMemory` store through `cache.primary.store` and use its `items` iterator. Each item is a `{ key, value, expires }` record (expired entries are skipped automatically), where `value` holds Keyv's stored envelope — the decoded value is at `item.value.value`:
+The default primary from `@cacheable/memory` gives no entries from the Keyv `iterator()`. To walk it, reach the underlying `CacheableMemory` store through `cache.primary.store` and use its `items` iterator. Each item is a `{ key, value, expires }` record (expired entries are skipped automatically), where `value` holds Keyv's stored envelope — the decoded value is at `item.value.value`:
 
 ```typescript
 import { Cacheable, KeyvCacheableMemory } from 'cacheable';
@@ -487,7 +486,7 @@ for (const { key } of memory.items) {
 
 ## Safe Iteration Helper
 
-Here's a recommended helper function for safe iteration that checks for store availability and iterator support:
+Here's a recommended helper function for safe iteration that checks for store availability:
 
 ```typescript
 import { Cacheable } from 'cacheable';
@@ -496,11 +495,6 @@ import type { Keyv } from 'keyv';
 async function iterateStore(store: Keyv | undefined, storeName: string) {
     if (!store) {
         console.log(`${storeName} store not configured`);
-        return;
-    }
-
-    if (!store.iterator) {
-        console.log(`${storeName} store does not support iteration`);
         return;
     }
 
@@ -516,22 +510,22 @@ await iterateStore(cache.primary, 'Primary');
 await iterateStore(cache.secondary, 'Secondary');
 ```
 
-Note that with the default configuration the `Primary` branch above will report that it "does not support iteration" — that is expected, because the default `@cacheable/memory` primary has no `iterator()`. Use the [`CacheableMemory.items`](#iterating-the-default-in-memory-primary) approach for it.
+Note that with the default configuration the helper above will print no entries for the `Primary` store — that is expected, because the default `@cacheable/memory` primary has no `iterator()`. Use the [`CacheableMemory.items`](#iterating-the-default-in-memory-primary) approach for it.
 
 ## Storage Adapter Support
 
-Keyv assigns an `iterator()` method only when the store is a raw `Map` or one of the adapters it recognizes as iterable. For every other store, `keyv.iterator` is `undefined`.
+The `iterator()` function of Keyv gives entries only when the store is a raw `Map` or a storage adapter that has an `iterator()` function. For every other store, it gives no entries.
 
-Stores that support `iterator()`:
+Stores that give entries from `iterator()`:
 
 - A plain `new Keyv()` (its store is a `Map`)
 - `@keyv/redis` and `@keyv/valkey`
 - `@keyv/mongo`, `@keyv/sqlite`, `@keyv/postgres`, `@keyv/mysql`, and `@keyv/etcd`
 
-Stores that do **not** support `iterator()`:
+Stores that give **no** entries from `iterator()`:
 
 - The default `@cacheable/memory` primary (`createKeyv()`) — walk it through its [`CacheableMemory.items`](#iterating-the-default-in-memory-primary) accessor instead
-- Any adapter that doesn't implement Keyv's iterable interface
+- Any adapter that has no `iterator()` function
 
 # Non-Blocking Operations
 
@@ -1113,6 +1107,33 @@ const value = await cache.getOrSet(generateKey, function_, { ttl: '1h' });
 ```
 
 To learn more go to [@cacheable/utils](https://cacheable.org/docs/utils/)
+
+# v2 to v3 Changes
+
+Version 3 uses [Keyv](https://keyv.org) version 6. These changes can have an effect on your application:
+
+* **Node.js**: Node.js 22.19 or later is necessary.
+* **Stores**: The `primary` and `secondary` options accept a Keyv 6 instance or a Keyv storage adapter, for example `@keyv/redis` 6. `Cacheable` throws a `TypeError` for a Keyv 5 instance. Do not use `KeyvCacheableMemory` from version 3 as the store of a Keyv 5 instance. Refer to the changes in [`@cacheable/memory`](https://cacheable.org/docs/memory/).
+* **Keyv API**: `cache.primary` and `cache.secondary` are Keyv 6 instances. Keyv 6 removed `get(key, { raw: true })`. Use `getRaw(key)`. The `deleteMany()` and `setMany()` functions of Keyv 6 return one boolean for each key. `Cacheable.deleteMany()` continues to return one boolean.
+* **Types**: Keyv 6 names the type of a storage adapter `KeyvStorageAdapter`. This type has more necessary functions than the Keyv 5 type, for example `has`, `hasMany`, `getMany`, `setMany`, and `deleteMany`. `cacheable` exports this type and the old name `KeyvStoreAdapter`, which is now the same type. The `primary` and `secondary` options have the new type `CacheableStore`. It also accepts a storage adapter with the Keyv 5 functions (`KeyvBridgeStore`). Keyv 6 removed the `StoredDataRaw` type. `cacheable` now exports a type with this name for the results of `getRaw()` and `getManyRaw()`.
+* **Stored entries**: Keyv 6 has no default namespace. By default, Keyv 5 stored the key `foo` in the namespace `keyv`. Keyv 6 stores the key with no namespace. For a `Map`, Keyv 6 also changed the separator after a namespace from `:` to `::`. Thus version 3 can fail to find the entries that version 2 put in a persistent store. Those entries stay in the store until they expire or you delete them.
+* **Default in-memory store**: With a `namespace`, version 2 stored the key `foo` as `ns:foo` in the `CacheableMemory` instance of that namespace. Version 3 stores the key as `foo`. This has an effect only if you read `cache.primary.store.store`.
+* **`iterator()`**: In Keyv 6, `iterator` is always a function. It gives no entries for a store that does not support iteration. In version 2, `iterator` was `undefined` for such a store. Refer to [Iteration on Primary and Secondary Stores](#iteration-on-primary-and-secondary-stores).
+* **`clear()`**: Keyv 6 clears only the namespace of the Keyv instance. With a namespace, a store that has only `get`, `set`, `delete`, and `clear` must also have an `iterator()` function. Without it, `clear()` removes no entries from that store and `Cacheable` emits `error`. With no namespace, the storage adapter controls which entries `clear()` removes.
+* **Empty key**: Keyv 6 ignores the key `''` in each operation. `set('', value)` returns `false` and stores no entry. `get('')` returns `undefined`. `has('')`, `delete('')`, and a `deleteMany()` that includes `''` return `false`. `setMany()` stores no entry for the key `''`, but it continues to return `true`.
+* **`BigInt` values**: Keyv 6 stores a `BigInt` value in a store that serializes its values. In version 2, `set()` returned `false` for this value.
+
+These changes apply to the errors of a store:
+
+* **`error` listener**: Keyv 6 throws the error when it emits `error` and no listener exists. `Cacheable` adds an `error` listener to each Keyv instance that it uses. It emits each error of a store as its own `error` event.
+* **Primary read failure**: When a read from the primary store fails, version 3 emits `error` and then reads the secondary store. Version 2 emitted `error` and returned `undefined`. For `getMany()` and `getManyRaw()`, version 2 returned an empty array. Version 3 returns one item for each key.
+* **`has()` and `hasMany()`**: Keyv 6 reads the entry to find if the key exists and is not expired. It does not call the `has()` function of the storage adapter. Thus a store read that fails gives `false` and `Cacheable` emits `error`. In version 2, `has()` and `hasMany()` rejected when the `has()` or `hasMany()` function of the storage adapter failed.
+* **`set()` with `nonBlocking`**: In this mode, `set()` returns the result of the store that completes first. Keyv 6 changed the timing of a write that fails. Thus `set()` can return `true` when the primary write fails and the secondary write is successful. `Cacheable` emits `error` for the write that fails.
+* **`delete()` and `deleteMany()` with `stats`**: With `stats` enabled, `Cacheable` reads the entry before it deletes the key. When this read fails, version 3 emits `error` and continues. In version 2, `delete()` emitted no `error` and `deleteMany()` rejected.
+* **Value that Keyv cannot decode**: For such a value, `has()` returns `false` and `Cacheable` emits `error`. In version 2, `has()` rejected.
+* **`disconnect()`**: When the `disconnect()` of a store fails, `Cacheable` emits `error`. In version 2, `disconnect()` rejected.
+
+Refer to the [Keyv v5 to v6 migration guide](https://keyv.org/docs/migration/v5-to-v6/) for the changes in Keyv.
 
 # v1 to v2 Changes
 
