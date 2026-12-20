@@ -23,6 +23,7 @@
 
 - [Installation](#installation)
 - [Getting Started](#getting-started)
+- [Changes from v11 to v12](#changes-from-v11-to-v12)
 - [Changes from v10 to v11](#changes-from-v10-to-v11)
 - [Changes from v9 to v10](#changes-from-v9-to-v10)
 - [Global Default Functions](#global-default-functions)
@@ -119,6 +120,16 @@ const cache2 = fileEntryCache.createFromFile('/path/to/cache/file', {
 });
 ```
 
+
+# Changes from v11 to v12
+
+`v12` uses `flat-cache` version 7, which uses `cacheable` version 3 and [Keyv](https://keyv.org) version 6. These changes apply to `file-entry-cache`:
+
+- Node.js 22.19 or later is necessary.
+- `normalizeEntries()` with no argument and `getFileDescriptorsByPath()` give the files in the sequence in which the cache added each key. `cache.keys()` and the cache file have the same sequence. A key that you remove and add again, or rename, goes to the end. In `v11`, a hash of each key set the sequence. After you load a cache file, the sequence is the sequence in the cache file.
+- The `cache` property is a `FlatCache` instance from `flat-cache` version 7. Refer to [Breaking Changes from v6 to v7](https://github.com/jaredwray/cacheable/tree/main/packages/flat-cache#breaking-changes-from-v6-to-v7) for its changes.
+
+The API of `FileEntryCache` does not change. The format of the cache file does not change. `v12` reads a cache file that `v11` wrote, and `v11` reads a cache file that `v12` wrote.
 
 # Changes from v10 to v11
 

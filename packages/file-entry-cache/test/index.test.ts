@@ -772,6 +772,22 @@ describe("normalizeEntries()", () => {
 		expect(entries[1].key).toBe(`./${fileCacheName}/test2.txt`);
 		expect(entries[1].changed).toBe(false);
 	});
+
+	test("should return all entries in the sequence in which the cache added each key", () => {
+		const fileEntryCache = new FileEntryCache();
+		const files = [
+			`./${fileCacheName}/test3.txt`,
+			`./${fileCacheName}/test1.txt`,
+			`./${fileCacheName}/test2.txt`,
+		];
+		for (const file of [...files, files[0]]) {
+			fileEntryCache.getFileDescriptor(file);
+		}
+
+		const entries = fileEntryCache.normalizeEntries();
+
+		expect(entries.map((entry) => entry.key)).toEqual(files);
+	});
 });
 
 describe("reconcile()", () => {
@@ -1098,14 +1114,15 @@ describe("getFileDescriptorsByPath()", () => {
 		const fileEntryCache = new FileEntryCache({
 			useAbsolutePathAsKey: false,
 		});
-		fileEntryCache.getFileDescriptor(`./${fileCacheName}/test1.txt`);
+		// The result has the sequence in which the cache added each key.
 		fileEntryCache.getFileDescriptor(`./${fileCacheName}/test2.txt`);
+		fileEntryCache.getFileDescriptor(`./${fileCacheName}/test1.txt`);
 		const fileDescriptors = fileEntryCache.getFileDescriptorsByPath(
 			`./${fileCacheName}`,
 		);
 		expect(fileDescriptors.length).toBe(2);
-		expect(fileDescriptors[0].key).toBe(`./${fileCacheName}/test1.txt`);
-		expect(fileDescriptors[1].key).toBe(`./${fileCacheName}/test2.txt`);
+		expect(fileDescriptors[0].key).toBe(`./${fileCacheName}/test2.txt`);
+		expect(fileDescriptors[1].key).toBe(`./${fileCacheName}/test1.txt`);
 	});
 });
 
