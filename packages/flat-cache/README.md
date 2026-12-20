@@ -23,6 +23,7 @@
 # Table of Contents
 - [Installation](#installation)
 - [Getting Started](#getting-started)
+- [Breaking Changes from v6 to v7](#breaking-changes-from-v6-to-v7)
 - [Breaking Changes from v5 to v6](#breaking-changes-from-v5-to-v6)
 - [Global Functions](#global-functions)
 - [FlatCache Options (FlatCacheOptions)](#flatcache-options-flatcacheoptions)
@@ -83,6 +84,15 @@ cache.load('cache1');
 ```
 
 This will load the cache from the `./cacheAltDirectory` directory with the `cache1` id. If it doesnt exist it will not throw an error but will just return an empty cache.
+
+# Breaking Changes from v6 to v7
+
+`v7` uses `cacheable` version 3, which uses [Keyv](https://keyv.org) version 6. These changes apply to `flat-cache`:
+- Node.js 22.19 or later is necessary.
+- `keys()`, `items`, `all()`, and the cache file give the items in the sequence in which you first set each key. In `v6`, the sequence came from a hash of each key. After `load()`, the sequence is the sequence in the cache file.
+- The `cache` property is a `CacheableMemory` instance from `@cacheable/memory` version 3. Its `storeHashSize` is `1` by default. In `v6`, it was `16`. Refer to [v2 to v3 Changes](https://github.com/jaredwray/cacheable/tree/main/packages/memory#v2-to-v3-changes) for the other changes.
+
+The API of `FlatCache` does not change. The format of the cache file does not change. `v7` reads a cache file that `v6` wrote, and `v6` reads a cache file that `v7` wrote.
 
 # Breaking Changes from v5 to v6
 

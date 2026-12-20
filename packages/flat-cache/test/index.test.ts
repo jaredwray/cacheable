@@ -22,6 +22,23 @@ describe("flat-cache", () => {
 		expect(cache.keys()).toBeDefined();
 		expect(cache.all()).toBeDefined();
 	});
+	test("should give the items in the sequence of the first set of each key", () => {
+		const cache = new FlatCache({ cacheDir: ".cachefoo-sequence" });
+		for (const key of ["b", "a", "c", "b"]) {
+			cache.set(key, key);
+		}
+
+		cache.save();
+		const loaded = new FlatCache({ cacheDir: ".cachefoo-sequence" });
+		loaded.load();
+		fs.rmSync(cache.cacheDirPath, { recursive: true, force: true });
+
+		const sequence = ["b", "a", "c"];
+		expect(cache.keys()).toEqual(sequence);
+		expect(cache.items.map((item) => item.key)).toEqual(sequence);
+		expect(Object.keys(cache.all())).toEqual(sequence);
+		expect(loaded.keys()).toEqual(sequence);
+	});
 	test("should set legacy key", () => {
 		const cache = new FlatCache();
 		cache.setKey("foo", "bar");
