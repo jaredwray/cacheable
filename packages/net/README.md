@@ -53,6 +53,7 @@
 * [CacheableNet Options](#cacheablenet-options)
 * [CacheableNet API](#cacheablenet-api)
 * [Exports and Types](#exports-and-types)
+* [v2 to v3 Changes](#v2-to-v3-changes)
 * [How to Contribute](#how-to-contribute)
 * [License and Copyright](#license-and-copyright)
 
@@ -683,6 +684,18 @@ Inherited from [`hookified`](https://npmjs.com/package/hookified): `on`, `once`,
 * `RdapOptions`, `RdapResult`
 
 > `FetchResponse` is the runtime `Response` type and `GetResponse` is a backward-compatible alias of `DataResponse`.
+
+# v2 to v3 Changes
+
+`v3` uses `cacheable` version 3, which uses [Keyv](https://keyv.org) version 6. These changes apply to `@cacheable/net`:
+
+* **Node.js**: Node.js 22.19 or later is necessary.
+* **Cache instance**: Use a `Cacheable` instance from `cacheable` version 3 for the `cache` option, the `cache` property, and the `cache` option of the standalone functions. For an instance from `cacheable` version 2, the constructor throws a `TypeError`. The error message names a Keyv instance of a version before 6.
+* **Stores**: The `primary` and `secondary` stores of the `cache` option are Keyv 6 instances or Keyv storage adapters, for example `@keyv/redis` version 6. A Keyv 5 instance gives a `TypeError`.
+* **Stored entries**: Keyv 6 has no default namespace. Keyv 5 stored each key with the prefix `keyv:`. With a namespace and a `Map` store, the separator is now `::`. Thus `v3` does not find the responses that `v2` put in a persistent store. `v3` gets each response again and stores it. The `v2` entries stay in the store until they expire.
+* **Primary store failure**: When a read from the primary store fails, `v3` reads the secondary store. In `v2`, the request went to the network again.
+
+The functions and the types of `CacheableNet` do not change. Refer to [v2 to v3 Changes](https://github.com/jaredwray/cacheable/tree/main/packages/cacheable#v2-to-v3-changes) of `cacheable` for the changes in the `cache` property.
 
 # How to Contribute
 
