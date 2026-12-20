@@ -32,7 +32,7 @@ describe("stores", () => {
 		let returnValue;
 
 		if (keyv?.iterator) {
-			for await (const [key, value] of keyv.iterator({})) {
+			for await (const [key, value] of keyv.iterator()) {
 				if (key === keyName) {
 					returnValue = value;
 				}

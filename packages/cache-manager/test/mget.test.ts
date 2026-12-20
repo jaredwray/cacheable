@@ -92,7 +92,8 @@ describe("mget", () => {
 		});
 
 		it("basic", async () => {
-			await cache.mset(list);
+			// With nonBlocking, cache.mset() does not wait for the stores.
+			await keyv.setMany(list);
 			const keys = list.map((item) => item.key);
 			const values = list.map((item) => item.value);
 			await expect(cache.mget(keys)).resolves.toEqual(values);

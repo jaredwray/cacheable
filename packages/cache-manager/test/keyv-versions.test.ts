@@ -1,6 +1,6 @@
 import { faker } from "@faker-js/faker";
-import { Keyv } from "keyv";
-import { Keyv as KeyvV6 } from "keyv-v6";
+import type { Keyv } from "keyv";
+import { Keyv as KeyvV5 } from "keyv-v5";
 import { describe, expect, it, vi } from "vitest";
 import { createCache } from "../src/index.js";
 
@@ -8,19 +8,19 @@ const ttl = 60_000;
 
 // The user makes each store, so its Keyv version can be different from the version of
 // `cache-manager`. Each factory makes a store that has a different API to read the stored entry.
+// The `stores` option has the Keyv 6 type. A Keyv 5 instance needs a cast.
 const storeFactories = [
 	{
-		// The `stores` option has the Keyv 5 type. A Keyv 6 instance needs a cast.
-		name: "Keyv 6 store, get() has no raw option",
-		createStore: () => new KeyvV6() as unknown as Keyv,
+		name: "Keyv 5 store, get() has the raw option and getRaw()",
+		createStore: () => new KeyvV5() as unknown as Keyv,
 	},
 	{
 		// Keyv before 5.5.0 has no getRaw().
 		name: "Keyv 5 store that has no getRaw()",
 		createStore: () => {
-			const keyv = new Keyv();
-			(keyv as { getRaw?: Keyv["getRaw"] }).getRaw = undefined;
-			return keyv;
+			const keyv = new KeyvV5();
+			(keyv as { getRaw?: KeyvV5["getRaw"] }).getRaw = undefined;
+			return keyv as unknown as Keyv;
 		},
 	},
 ];

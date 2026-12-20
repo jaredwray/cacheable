@@ -1,4 +1,11 @@
-import type { KeyvStoreAdapter, StoredData } from "keyv";
+import { Hookified } from "hookified";
+import {
+	type KeyvStorageAdapter,
+	type KeyvStorageCapability,
+	type KeyvStorageEntry,
+	type KeyvStorageGetResult,
+	keyvStorageCapability,
+} from "keyv";
 
 export type CacheManagerStore = {
 	name: string;
@@ -20,32 +27,68 @@ export type CacheManagerStore = {
 	disconnect?(): Promise<void>;
 };
 
-export class KeyvAdapter implements KeyvStoreAdapter {
-	// biome-ignore lint/suspicious/noExplicitAny: type format
-	opts: any;
+/**
+ * A Keyv 6 storage adapter for a legacy `cache-manager` store.
+ * Keyv gives the namespace to the adapter. The adapter adds it to each key as `namespace:key`.
+ */
+export class KeyvAdapter extends Hookified implements KeyvStorageAdapter {
 	namespace?: string | undefined;
 	private readonly _cache: CacheManagerStore;
+	private readonly _forwardedEvents = new Set<string | symbol>();
 	constructor(store: CacheManagerStore) {
+		super();
 		this._cache = store;
 	}
 
-	async get<T>(key: string): Promise<StoredData<T> | undefined> {
-		const value = await this._cache.get(key);
+	// This getter tells Keyv 6 that `set()` takes an absolute expiry time.
+	get capabilities(): KeyvStorageCapability {
+		return keyvStorageCapability(this);
+	}
+
+	async get<T>(key: string): Promise<KeyvStorageGetResult<T>> {
+		const value = await this._cache.get(this.keyOf(key));
 		if (value !== undefined && value !== null) {
-			return value as T;
+			return value;
 		}
 
 		return undefined;
 	}
 
-	// biome-ignore lint/suspicious/noExplicitAny: type format
-	async set(key: string, value: any, ttl?: number) {
-		await this._cache.set(key, value, ttl);
+	/**
+	 * Sets a value in the legacy store.
+	 * @param {string} key The key
+	 * @param {unknown} value The value
+	 * @param {number} [expires] The absolute expiry time in milliseconds since the Unix epoch.
+	 * The adapter gives the time that remains to the legacy store as the TTL.
+	 * @returns {Promise<boolean>} Always `true`
+	 */
+	async set(key: string, value: unknown, expires?: number): Promise<boolean> {
+		if (expires === undefined) {
+			await this._cache.set(this.keyOf(key), value);
+			return true;
+		}
+
+		const ttl = expires - Date.now();
+		if (ttl > 0) {
+			await this._cache.set(this.keyOf(key), value, ttl);
+		} else {
+			// The entry is expired. A legacy store can read a TTL of zero or less as no expiry.
+			await this._cache.del(this.keyOf(key));
+		}
+
 		return true;
 	}
 
+	async setMany<T>(values: Array<KeyvStorageEntry<T>>): Promise<boolean[]> {
+		return Promise.all(
+			values.map(async ({ key, value, expires }) =>
+				this.set(key, value, expires),
+			),
+		);
+	}
+
 	async delete(key: string): Promise<boolean> {
-		await this._cache.del(key);
+		await this._cache.del(this.keyOf(key));
 		return true;
 	}
 
@@ -53,8 +96,8 @@ export class KeyvAdapter implements KeyvStoreAdapter {
 		return this._cache.reset?.();
 	}
 
-	async has?(key: string): Promise<boolean> {
-		const result = await this._cache.get(key);
+	async has(key: string): Promise<boolean> {
+		const result = await this._cache.get(this.keyOf(key));
 		if (result) {
 			return true;
 		}
@@ -62,26 +105,49 @@ export class KeyvAdapter implements KeyvStoreAdapter {
 		return false;
 	}
 
-	async getMany?<T>(keys: string[]): Promise<Array<StoredData<T | undefined>>> {
+	async hasMany(keys: string[]): Promise<boolean[]> {
+		const values = await this._cache.mget(
+			...keys.map((key) => this.keyOf(key)),
+		);
+		return values.map(Boolean);
+	}
+
+	async getMany<T>(
+		keys: string[],
+	): Promise<Array<KeyvStorageGetResult<T | undefined>>> {
 		return this._cache
-			.mget(...keys)
-			.then((values) => values.map((value) => value as T));
+			.mget(...keys.map((key) => this.keyOf(key)))
+			.then((values) =>
+				values.map((value) => value as KeyvStorageGetResult<T | undefined>),
+			);
 	}
 
-	async deleteMany?(key: string[]): Promise<boolean> {
-		await this._cache.mdel(...key);
-		return true;
+	async deleteMany(keys: string[]): Promise<boolean[]> {
+		await this._cache.mdel(...keys.map((key) => this.keyOf(key)));
+		return keys.map(() => true);
 	}
 
-	/* c8 ignore next 5 */
+	// Keyv adds its `error` listener with this function.
+	// The adapter emits each event of the legacy store again, thus `off()` and `once()` operate.
 	// biome-ignore lint/suspicious/noExplicitAny: type format
-	on(event: string, listener: (...arguments_: any[]) => void) {
-		this._cache.on?.(event, listener);
+	on(event: string | symbol, listener: (...arguments_: any[]) => void): this {
+		if (!this._forwardedEvents.has(event)) {
+			this._forwardedEvents.add(event);
+			this._cache.on?.(event as string, (...arguments_) => {
+				this.emit(event, ...arguments_);
+			});
+		}
+
+		super.on(event, listener);
 
 		return this;
 	}
 
-	async disconnect?(): Promise<void> {
+	async disconnect(): Promise<void> {
 		await this._cache.disconnect?.();
+	}
+
+	private keyOf(key: string): string {
+		return this.namespace ? `${this.namespace}:${key}` : key;
 	}
 }

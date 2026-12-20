@@ -157,3 +157,154 @@ describe("keyv-adapter", async () => {
 		expect(mockCacheManagerStore.disconnect).toBeCalled();
 	});
 });
+
+// A legacy cache-manager store that keeps its entries in a Map.
+// It records the TTL of each write and each listener of each event.
+function createLegacyStore() {
+	const entries = new Map<string, unknown>();
+	const ttls = new Map<string, number | undefined>();
+	const listeners = new Map<string, Array<(...arguments_: any[]) => void>>();
+	const store: CacheManagerStore = {
+		name: "LegacyStore",
+		get: async (key) => entries.get(key),
+		mget: async (...keys) => keys.map((key) => entries.get(key)),
+		async set(key, value, ttl) {
+			entries.set(key, value);
+			ttls.set(key, ttl);
+		},
+		mset: async () => undefined,
+		async del(key) {
+			entries.delete(key);
+		},
+		async mdel(...keys) {
+			for (const key of keys) {
+				entries.delete(key);
+			}
+		},
+		ttl: async () => 0,
+		keys: async () => [...entries.keys()],
+		async reset() {
+			entries.clear();
+		},
+		on(event, listener) {
+			listeners.set(event, [...(listeners.get(event) ?? []), listener]);
+		},
+	};
+
+	const emit = (event: string, ...arguments_: unknown[]) => {
+		for (const listener of listeners.get(event) ?? []) {
+			listener(...arguments_);
+		}
+	};
+
+	return { store, entries, ttls, emit };
+}
+
+describe("keyv-adapter as a Keyv 6 storage adapter", () => {
+	it("adds the namespace of Keyv to each key", async () => {
+		const { store, entries } = createLegacyStore();
+		const keyv = new Keyv({ store: new KeyvAdapter(store), namespace: "ns" });
+
+		await keyv.set("a", "value a");
+		await keyv.setMany([
+			{ key: "b", value: "value b" },
+			{ key: "c", value: "value c" },
+		]);
+
+		expect([...entries.keys()]).toEqual(["ns:a", "ns:b", "ns:c"]);
+		await expect(keyv.get("a")).resolves.toEqual("value a");
+		await expect(keyv.getMany(["b", "c", "d"])).resolves.toEqual([
+			"value b",
+			"value c",
+			undefined,
+		]);
+
+		await keyv.delete("a");
+		await expect(keyv.deleteMany(["b", "d"])).resolves.toEqual([true, true]);
+
+		expect([...entries.keys()]).toEqual(["ns:c"]);
+	});
+
+	it("gives the time that remains to the legacy store as the ttl", async () => {
+		const { store, ttls } = createLegacyStore();
+		const keyv = new Keyv({ store: new KeyvAdapter(store) });
+
+		await keyv.set("with ttl", "value", 60_000);
+		await keyv.set("no ttl", "value");
+		await expect(
+			keyv.setMany([
+				{ key: "many with ttl", value: "value", ttl: 30_000 },
+				{ key: "many no ttl", value: "value" },
+			]),
+		).resolves.toEqual([true, true]);
+
+		expect(ttls.get("with ttl")).toBeGreaterThan(59_000);
+		expect(ttls.get("with ttl")).toBeLessThanOrEqual(60_000);
+		expect(ttls.get("many with ttl")).toBeGreaterThan(29_000);
+		expect(ttls.get("many with ttl")).toBeLessThanOrEqual(30_000);
+		expect(ttls.has("no ttl")).toBe(true);
+		expect(ttls.get("no ttl")).toBeUndefined();
+		expect(ttls.has("many no ttl")).toBe(true);
+		expect(ttls.get("many no ttl")).toBeUndefined();
+	});
+
+	it("deletes the key when set() gets an expiry time in the past", async () => {
+		const { store, entries } = createLegacyStore();
+		const adapter = new KeyvAdapter(store);
+		await adapter.set("key", "value");
+
+		await expect(adapter.set("key", "new value", Date.now() - 1)).resolves.toBe(
+			true,
+		);
+
+		expect(entries.has("key")).toBe(false);
+	});
+
+	it("reads the legacy store in has() and hasMany() when Keyv does not check the expiry", async () => {
+		const { store } = createLegacyStore();
+		const keyv = new Keyv({
+			store: new KeyvAdapter(store),
+			namespace: "ns",
+			checkExpired: false,
+		});
+		await keyv.set("key", "value");
+
+		await expect(keyv.has("key")).resolves.toBe(true);
+		await expect(keyv.has("no key")).resolves.toBe(false);
+		await expect(keyv.hasMany(["key", "no key"])).resolves.toEqual([
+			true,
+			false,
+		]);
+	});
+
+	it("gives the error event of the legacy store to Keyv", () => {
+		const { store, emit } = createLegacyStore();
+		const keyv = new Keyv({ store: new KeyvAdapter(store) });
+		const errorListener = vi.fn();
+		keyv.on("error", errorListener);
+		const error = new Error("legacy store error");
+
+		emit("error", error);
+
+		expect(errorListener).toHaveBeenCalledWith(error);
+	});
+
+	it("stops the events of the legacy store after once() and off()", () => {
+		const { store, emit } = createLegacyStore();
+		const adapter = new KeyvAdapter(store);
+		const onceListener = vi.fn();
+		const removedListener = vi.fn();
+		const keptListener = vi.fn();
+		adapter.once("error", onceListener);
+		adapter.on("error", removedListener);
+		adapter.on("error", keptListener);
+		adapter.off("error", removedListener);
+
+		emit("error", new Error("first"));
+		emit("error", new Error("second"));
+
+		expect(onceListener).toHaveBeenCalledTimes(1);
+		expect(removedListener).not.toHaveBeenCalled();
+		expect(keptListener).toHaveBeenCalledTimes(2);
+	});
+});

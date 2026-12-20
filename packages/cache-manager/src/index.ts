@@ -5,20 +5,42 @@ import {
 	lessThan as lt,
 	runIfFn,
 } from "@cacheable/utils";
-import { Keyv, type StoredDataRaw } from "keyv";
+import { Keyv, type KeyvValue } from "keyv";
 import { type WrapScope, WrapWrites } from "./wrap-writes.js";
 
+type StoredDataRaw<T> = KeyvValue<T> | undefined;
+
+// Keyv before version 5.5.0 has no `getRaw()`. It reads the stored entry with the `raw` option.
+type LegacyKeyv = {
+	get: <T>(key: string, options: { raw: true }) => Promise<StoredDataRaw<T>>;
+};
+
 // The user makes each store, so its Keyv version can be different from the version here.
-// Keyv 6 `get()` has no `raw` option. Keyv before 5.5.0 has no `getRaw()`.
 const getRaw = async <T>(
 	store: Keyv,
 	key: string,
 ): Promise<StoredDataRaw<T>> =>
 	typeof store.getRaw === "function"
-		? store.getRaw<T>(key)
-		: store.get<T>(key, { raw: true });
+		? (store.getRaw<T>(key) as Promise<StoredDataRaw<T>>)
+		: (store as unknown as LegacyKeyv).get<T>(key, { raw: true });
 
 const _storeLabel = (i: number) => (i === 0 ? "primary" : `secondary:${i - 1}`);
+
+// Keyv 6 throws the error of a store operation when the Keyv instance has no `error` listener.
+// This listener keeps a store failure away from the caller, as in version 7.
+const storesWithListener = new WeakSet<Keyv>();
+const addErrorListener = (store: Keyv) => {
+	if (storesWithListener.has(store)) {
+		return;
+	}
+
+	storesWithListener.add(store);
+	store.on("error", () => {});
+};
+
+// Keyv 6 gives no expiry to an entry that has a TTL below zero.
+// Version 7 expired such an entry immediately. The cache deletes the key to keep that result.
+const isExpiredTtl = (ttl?: number) => typeof ttl === "number" && ttl < 0;
 
 export type CreateCacheOptions = {
 	stores?: Keyv[];
@@ -99,10 +121,12 @@ export type Events = {
 
 export const createCache = (options?: CreateCacheOptions): Cache => {
 	const eventEmitter = new EventEmitter();
-	const keyv = new Keyv();
-	keyv.serialize = undefined;
-	keyv.deserialize = undefined;
+	const keyv = new Keyv({ serialization: false });
 	const stores = options?.stores?.length ? options.stores : [keyv];
+	for (const store of stores) {
+		addErrorListener(store);
+	}
+
 	const nonBlocking = options?.nonBlocking ?? false;
 	const _cacheId = options?.cacheId ?? Math.random().toString(36).slice(2);
 	const writes = options?.preventStaleWrapWrites
@@ -267,8 +291,11 @@ export const createCache = (options?: CreateCacheOptions): Cache => {
 		ttl?: number,
 	): Promise<T> => {
 		try {
+			const storeTtl = ttl ?? options?.ttl;
 			const promises = stores.map(async (store, i) => {
-				await store.set(key, value, ttl ?? options?.ttl);
+				await (isExpiredTtl(storeTtl)
+					? store.delete(key)
+					: store.set(key, value, storeTtl));
 				eventEmitter.emit("set", { key, value, store: _storeLabel(i) });
 			});
 
@@ -296,8 +323,19 @@ export const createCache = (options?: CreateCacheOptions): Cache => {
 			value,
 			ttl: ttl ?? options?.ttl,
 		}));
+		const liveList = list.filter(({ ttl }) => !isExpiredTtl(ttl));
+		// The last entry of a key gives the result for that key.
+		const lastTtls = new Map(list.map(({ key, ttl }) => [key, ttl]));
+		const expiredKeys = [...lastTtls.keys()].filter((key) =>
+			isExpiredTtl(lastTtls.get(key)),
+		);
 		try {
-			const promises = stores.map(async (store) => store.setMany(list));
+			const promises = stores.map(async (store) => {
+				await store.setMany(liveList);
+				if (expiredKeys.length > 0) {
+					await store.deleteMany(expiredKeys);
+				}
+			});
 
 			if (nonBlocking) {
 				Promise.all(promises);

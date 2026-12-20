@@ -91,7 +91,8 @@ describe("mdel", () => {
 
 	it("should delete keys through the native Redis deleteMany", async () => {
 		const redis = createIsolatedRedis();
-		redis.throwOnErrors = true;
+		// Keyv throws the error of the store. Thus a delete that fails makes this test fail.
+		redis.throwOnEmitError = true;
 		const cache = createCache({ stores: [redis], nonBlocking: false });
 
 		try {
@@ -114,8 +115,8 @@ describe("mdel", () => {
 	});
 
 	it("should work blocking", async () => {
-		let resolveDeleted: (value: boolean) => void = () => undefined;
-		const deletePromise = new Promise<boolean>((_resolve) => {
+		let resolveDeleted: (value: boolean[]) => void = () => undefined;
+		const deletePromise = new Promise<boolean[]>((_resolve) => {
 			resolveDeleted = _resolve;
 		});
 		const cache = createCache({ stores: [keyv], nonBlocking: false });
@@ -138,7 +139,7 @@ describe("mdel", () => {
 		expect(deleteResolved).not.toBeCalled();
 		expect(deleteRejected).not.toBeCalled();
 
-		resolveDeleted(true);
+		resolveDeleted([true]);
 		await sleep(1);
 
 		expect(deleteResolved).toBeCalled();
@@ -146,7 +147,7 @@ describe("mdel", () => {
 	});
 
 	it("should work non-blocking", async () => {
-		const deletePromise = new Promise<boolean>((_resolve) => {
+		const deletePromise = new Promise<boolean[]>((_resolve) => {
 			// Do nothing, this will be a never resolved promise
 		});
 		const cache = createCache({ stores: [keyv], nonBlocking: true });

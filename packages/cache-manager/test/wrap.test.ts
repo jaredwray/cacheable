@@ -118,6 +118,8 @@ describe("wrap", () => {
 					refreshThreshold,
 				),
 			).toEqual(0);
+			// The cache does not wait for the write of the background refresh.
+			await nextTurn();
 			// New value in cache
 			expect(
 				await cache.wrap(
@@ -138,6 +140,7 @@ describe("wrap", () => {
 			expect(await cache.wrap(data.key, async () => 4, undefined, 125)).toEqual(
 				1,
 			);
+			await nextTurn();
 			expect(await cache.wrap(data.key, async () => 5, undefined, 125)).toEqual(
 				4,
 			);
@@ -169,6 +172,8 @@ describe("wrap", () => {
 				config.refreshThreshold,
 			),
 		).toEqual(1);
+		// The cache does not wait for the write of the background refresh.
+		await nextTurn();
 		// New value in cache
 		expect(
 			await cache.wrap(
@@ -188,6 +193,7 @@ describe("wrap", () => {
 		expect(await cache.wrap(data.key, async () => 4, undefined, 500)).toEqual(
 			2,
 		);
+		await nextTurn();
 		expect(await cache.wrap(data.key, async () => 5, undefined, 500)).toEqual(
 			4,
 		);
@@ -291,6 +297,8 @@ describe("wrap with multi-layer stores", () => {
 
 		// Background refresh, but stale value returned, while keyv1 is already updated
 		expect(await cache.wrap(data.key, async () => 1)).toEqual(0);
+		// The cache does not wait for the write of the background refresh.
+		await nextTurn();
 		expect(await keyv1.get(data.key)).toEqual(1);
 		expect(await keyv2.get(data.key)).toEqual(0);
 
@@ -307,6 +315,7 @@ describe("wrap with multi-layer stores", () => {
 
 		// Background refresh, but stale value returned, while keyv1 is already updated
 		expect(await cache.wrap(data.key, async () => 3)).toEqual(0);
+		await nextTurn();
 		expect(await keyv1.get(data.key)).toEqual(3);
 		expect(await keyv2.get(data.key)).toEqual(3);
 
@@ -333,6 +342,8 @@ describe("wrap with multi-layer stores", () => {
 
 		// Background refresh, but stale value returned, while keyv1 and keyv2 are all updated
 		expect(await cache.wrap(data.key, async () => 1)).toEqual(0);
+		// The cache does not wait for the write of the background refresh.
+		await nextTurn();
 		expect(await keyv1.get(data.key)).toEqual(1);
 		expect(await keyv2.get(data.key)).toEqual(1);
 
@@ -360,6 +371,7 @@ describe("wrap with multi-layer stores", () => {
 
 		// Background refresh, but stale value returned, while keyv1 and keyv2 are all updated
 		expect(await cache.wrap(data.key, async () => 4)).toEqual(1);
+		await nextTurn();
 		expect(await keyv1.get(data.key)).toEqual(4);
 		expect(await keyv2.get(data.key)).toEqual(4);
 
