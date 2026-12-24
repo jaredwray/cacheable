@@ -531,8 +531,14 @@ Run the tests and JShint:
 
 ## Contribute
 
-If you would like to contribute to the project, please fork it and send us a pull request. Please add tests
-for any new features or bug fixes. Also run `make` before submitting the pull request.
+[Open an issue](https://github.com/jaredwray/cacheable/issues/new/choose) to report a bug, request a feature, or suggest a correction.
+Include the package name, version, and a small example.
+
+Only maintainers and trusted collaborators can open pull requests.
+[Read why Jared changed how he accepts open source contributions](https://jaredwray.com/blog/open-source-contributions).
+
+See the [contribution guide](https://github.com/jaredwray/cacheable/blob/main/CONTRIBUTING.md) and [Code of Conduct](https://github.com/jaredwray/cacheable/blob/main/CODE_OF_CONDUCT.md).
+To report a vulnerability in private, follow the [security policy](https://github.com/jaredwray/cacheable/blob/main/SECURITY.md).
 
 ## License
 
