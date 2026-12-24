@@ -1,6 +1,6 @@
-# Contributing to Cacheable
+# Contributing
 
-Thank you for helping improve Cacheable. A small example that shows the problem helps us test a fix.
+Thank you for your help with Cacheable. A small example that shows the problem helps us test a fix.
 
 Anyone can open an issue. Only maintainers and trusted collaborators can open pull requests.
 [Read why Jared changed how he accepts open source contributions](https://jaredwray.com/blog/open-source-contributions).
@@ -9,8 +9,8 @@ Anyone can open an issue. Only maintainers and trusted collaborators can open pu
 
 Report suspected vulnerabilities privately. Follow the [security policy](SECURITY.md).
 
-For everything else, [search existing issues](https://github.com/jaredwray/cacheable/issues) first.
-If someone already reported the problem, add your findings there.
+For other topics, [search the issues](https://github.com/jaredwray/cacheable/issues) first.
+If someone already reported the problem, add your details there.
 Otherwise, [open an issue](https://github.com/jaredwray/cacheable/issues/new/choose).
 
 - **Report a bug.** Give the package and runtime versions. Include the smallest example or steps that reproduce the problem. Tell us what you expected and what happened. Include the cache store and its configuration. For expiration problems, give the TTL and its units.
