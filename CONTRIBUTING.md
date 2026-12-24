@@ -1,9 +1,36 @@
 # Contributing
-When contributing to this repository, please first discuss the change you wish to make via issue, email, or any other method with the owners of this repository before making a change.
 
-Please note we have a [Code of Conduct](CODE_OF_CONDUCT.md), please follow it in all your interactions with the project.
+Thank you for your help with Cacheable. A small example that shows the problem helps us test a fix.
 
-We release new versions of this project (maintenance/features) on a monthly cadence so please be aware that some items will not get released right away. 
+Anyone can open an issue. Only maintainers and trusted collaborators can open pull requests.
+[Read why Jared changed how he accepts open source contributions](https://jaredwray.com/blog/open-source-contributions).
+
+## How to Contribute
+
+Report suspected vulnerabilities privately. Follow the [security policy](SECURITY.md).
+
+For other topics, [search the issues](https://github.com/jaredwray/cacheable/issues) first.
+If someone already reported the problem, add your details there.
+Otherwise, [open an issue](https://github.com/jaredwray/cacheable/issues/new/choose).
+
+- **Report a bug.** Give the package and runtime versions. Include the smallest example or steps that reproduce the problem. Tell us what you expected and what happened. Include the cache store and its configuration. For expiration problems, give the TTL and its units.
+- **Request a feature.** Describe your goal, what you tried, and where the current behavior falls short. Show the result you need.
+- **Improve the documentation.** Link to the page or section. Suggest a correction.
+- **Share a diagnosis.** Add a possible cause or a test that fails. You do not need to prepare a patch.
+- **Verify a fix.** Run the example again. Tell us which version you tested and what happened.
+
+Remove credentials and private data from all examples and logs.
+
+We credit contributors in issues, pull requests, and release notes. We usually release fixes and features once a month.
+
+## Pull Requests for Collaborators
+
+1. Create a branch for the change.
+2. Start Redis as described in [Testing Environment](#testing-environment).
+3. Run `pnpm i && pnpm build && pnpm test`.
+4. For a bug fix, check that the test fails before the fix and passes afterward.
+5. Open a pull request. Link the relevant issue. Explain the change and how you verified it.
+6. Address review feedback. Resolve conflicts. Make sure all required checks pass before merge.
 
 # Testing Environment
 
@@ -12,21 +39,6 @@ To do testing you need to have redis installed on your machine. Have docker inst
 ```bash
 pnpm test:services:start
 ```
-
-# Pull Request Process
-You can contribute changes to this repo by opening a pull request:
-
-1) After forking this repository to your Git account, make the proposed changes on your forked branch.
-2) Run tests and linting locally by running `pnpm i && pnpm build && pnpm test`.
-3) Commit your changes and push them to your forked repository.
-4) Navigate to the main `cacheable` repository and select the *Pull Requests* tab.
-5) Click the *New pull request* button, then select the option "Compare across forks"
-6) Leave the base branch set to main. Set the compare branch to your forked branch, and open the pull request.
-7) Once your pull request is created, ensure that all checks have passed and that your branch has no conflicts with the base branch. If there are any issues, resolve these changes in your local repository, and then commit and push them to git.
-8) Similarly, respond to any reviewer comments or requests for changes by making edits to your local repository and pushing them to Git.
-9) Once the pull request has been reviewed, those with write access to the branch will be able to merge your changes into the `main` repository branch and pushed via our release schedule.
-
-If you need more information on the steps to create a pull request, you can find a detailed walkthrough in the [GitHub documentation](https://docs.github.com/en/pull-requests/collaborating-with-pull-requests/proposing-changes-to-your-work-with-pull-requests/creating-a-pull-request-from-a-fork)
 
 # Releasing
 
@@ -95,4 +107,5 @@ When adding a new package, publish its initial version once manually (e.g.
 its trusted publisher so every subsequent release flows through this workflow.
 
 # Code of Conduct
-Please refer to our [Code of Conduct](CODE_OF_CONDUCT.md) readme for how to contribute to this open source project and work within the community. 
+
+Please follow our [Code of Conduct](CODE_OF_CONDUCT.md) in all project discussions.

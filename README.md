@@ -27,21 +27,20 @@ The website documentation for https://cacheable.org is included in this reposito
 * [CONTRIBUTING](CONTRIBUTING.md) - How to contribute to this project
 * [SECURITY](SECURITY.md) - Security guidelines and supported versions
 
-## Open a Pull Request
+## How to Contribute
 
-Please follow the [CONTRIBUTING](CONTRIBUTING.md) guidelines provided and remember you will need to do setup on this project such as having redis running (via docker), building the project `pnpm build`, and testing `pnpm test` which will also perform linting.
+[Open an issue](https://github.com/jaredwray/cacheable/issues/new/choose) to report a bug, request a feature, or suggest a documentation change.
+For bugs, include the package version, a small example, and the expected and actual results.
 
-## Post an Issue
+Only maintainers and trusted collaborators can open pull requests.
+[Read why Jared changed how he accepts open source contributions](https://jaredwray.com/blog/open-source-contributions).
 
-To post an issue, navigate to the "Issues" tab in the main repository, and then select "New Issue." Enter a clear title describing the issue, as well as a description containing additional relevant information. Also select the label that best describes your issue type. For a bug report, for example, create an issue with the label "bug." In the description field, Be sure to include replication steps, as well as any relevant error messages.
-
-If you're reporting a security violation, be sure to check out the project's [security policy](https://github.com/jaredwray/cacheable/blob/main/SECURITY.md).
-
-Please also refer to our [Code of Conduct](https://github.com/jaredwray/cacheable/blob/main/CODE_OF_CONDUCT.md) for more information on how to report issues.
+See the [contribution guide](https://github.com/jaredwray/cacheable/blob/main/CONTRIBUTING.md) for the Redis setup, build, and test steps.
+Report vulnerabilities privately through the [security policy](https://github.com/jaredwray/cacheable/blob/main/SECURITY.md).
 
 ## Ask a Question
 
-To ask a question, create an issue with the label "question." In the issue description, include the related code and any context that can help us answer your question.
+[Open an issue](https://github.com/jaredwray/cacheable/issues/new). Include the relevant code and what you tried. Remove credentials and private data.
 
 ## License
 

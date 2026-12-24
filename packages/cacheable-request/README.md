@@ -21,7 +21,7 @@
 * [Storage Adapters](#storage-adapters)
 * [API](#api)
 * [Using Hooks](#using-hooks)
-* [Contributing](#contributing)
+* [How to Contribute](#how-to-contribute)
 * [Ask a Question](#ask-a-question)
 * [License](#license) (MIT)
 
@@ -340,23 +340,18 @@ CacheableRequest.removeHook('onResponse');
 
 ## How to Contribute
 
-Cacheable-Request is an open source package and community driven that is maintained regularly. In addition we have a couple of other guidelines for review:
+[Open an issue](https://github.com/jaredwray/cacheable/issues/new/choose) to report a bug, request a feature, or suggest a correction.
+Include the package name, version, and a small example.
 
-* [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md) - Our code of conduct
-* [CONTRIBUTING.md](CONTRIBUTING.md) - How to contribute to this project
-* [SECURITY.md](SECURITY.md) - Security guidelines and supported versions 
+Only maintainers and trusted collaborators can open pull requests.
+[Read why Jared changed how he accepts open source contributions](https://jaredwray.com/blog/open-source-contributions).
 
-## Post an Issue
-
-To post an issue, navigate to the "Issues" tab in the main repository, and then select "New Issue." Enter a clear title describing the issue, as well as a description containing additional relevant information. Also select the label that best describes your issue type. For a bug report, for example, create an issue with the label "bug." In the description field, Be sure to include replication steps, as well as any relevant error messages.
-
-If you're reporting a security violation, be sure to check out the project's [security policy](SECURITY.md).
-
-Please also refer to our [Code of Conduct](CODE_OF_CONDUCT.md) for more information on how to report issues.
+See the [contribution guide](https://github.com/jaredwray/cacheable/blob/main/CONTRIBUTING.md) and [Code of Conduct](https://github.com/jaredwray/cacheable/blob/main/CODE_OF_CONDUCT.md).
+To report a vulnerability in private, follow the [security policy](https://github.com/jaredwray/cacheable/blob/main/SECURITY.md).
 
 ## Ask a Question
 
-To ask a question, create an issue with the label "question." In the issue description, include the related code and any context that can help us answer your question.
+[Open an issue](https://github.com/jaredwray/cacheable/issues/new). Include the relevant code and what you tried. Remove credentials and private data.
 
 ## License and Copyright
 
