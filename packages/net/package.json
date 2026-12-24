@@ -46,7 +46,7 @@
 		"@cacheable/utils": "workspace:^",
 		"cacheable": "workspace:^",
 		"hookified": "^3.0.4",
-		"http-cache-semantics": "^4.2.0",
+		"http-cache-semantics": "^4.3.0",
 		"undici": "^8.12.2"
 	},
 	"keywords": [

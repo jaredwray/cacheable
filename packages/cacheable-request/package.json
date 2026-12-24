@@ -45,7 +45,7 @@
 	"dependencies": {
 		"@types/http-cache-semantics": "^4.2.0",
 		"get-stream": "^9.0.1",
-		"http-cache-semantics": "^4.2.0",
+		"http-cache-semantics": "^4.3.0",
 		"keyv": "^6.2.0",
 		"mimic-response": "^4.0.0",
 		"normalize-url": "^9.0.1",
