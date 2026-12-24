@@ -1,0 +1,18 @@
+diff --git a/dist/index.js b/dist/index.js
+index 7724c5f71c9d6c1572cd71d51ca3347af1439edf..7be98e78734940f3bce78cc9efb1fb87b5570428 100644
+--- a/dist/index.js
++++ b/dist/index.js
+@@ -58,8 +58,12 @@ function colorizeNode(node, theme, context) {
+ }
+ function colorize(code, theme) {
+     if (theme === void 0) { theme = {}; }
++    var treeAdapter = parse5_htmlparser2_tree_adapter_1.default;
++    if (treeAdapter && treeAdapter.adapter) {
++        treeAdapter = treeAdapter.adapter;
++    }
+     var fragment = parse5.parseFragment(code, {
+-        treeAdapter: parse5_htmlparser2_tree_adapter_1.default,
++        treeAdapter: treeAdapter,
+     });
+     return fragment.childNodes.map(function (node) { return colorizeNode(node, theme); }).join('');
+ }

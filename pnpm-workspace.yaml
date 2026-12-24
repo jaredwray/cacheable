@@ -46,3 +46,11 @@ overrides:
   postcss: 8.5.18
   # GHSA-28wg-ghj8-5hjv and GHSA-2v37-7h3g-55p8. PostCSS accepts nanoid ^3.3.12.
   nanoid: 3.3.18
+  # CVE-2026-133245. cli-highlight 2.1.11 is the latest release.
+  # It depends on parse5 ^5.1.1. The adapter depends on parse5 ^6.0.1.
+  # No parent release accepts parse5 8.1.1. These pins select that release.
+  # The cli-highlight patch reads the parse5 8 adapter export.
+  "parse5@>=5.0.0 <8.1.1": 8.1.1
+  "parse5-htmlparser2-tree-adapter@>=6.0.0 <8.0.2": 8.0.2
+patchedDependencies:
+  cli-highlight@2.1.11: patches/cli-highlight@2.1.11.patch
