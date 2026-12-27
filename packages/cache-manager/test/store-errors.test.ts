@@ -59,14 +59,13 @@ describe("store failure when the store has no error listener", () => {
 	});
 
 	it.each(operations)(
-		"$name gives no unhandled rejection with nonBlocking",
+		"$name gives no unhandled rejection with nonBlocking when the store throws",
 		async ({ run, result }) => {
 			const unhandledRejection = vi.fn();
 			process.on("unhandledRejection", unhandledRejection);
-			const cache = createCache({
-				stores: [createFailingStore()],
-				nonBlocking: true,
-			});
+			const store = createFailingStore();
+			store.throwOnEmitError = true;
+			const cache = createCache({ stores: [store], nonBlocking: true });
 
 			try {
 				await expect(run(cache)).resolves.toEqual(result);

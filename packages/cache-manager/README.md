@@ -300,6 +300,8 @@ const cache = createCache({ stores: [keyv] });
     * `clear` - will not wait for all stores to finish.
     * `wrap` - will do the same as `get` and `set` (return the first value found and not wait for all stores to finish).
 
+    A store write that fails in the background does not reject the call. To get the error, add a listener to the store: `keyv.on('error', handler)`.
+
 - **cacheId**?: string - Defaults to random string
 
     Unique identifier for the cache instance. This is primarily used to not have conflicts when using `wrap` with multiple cache instances.
