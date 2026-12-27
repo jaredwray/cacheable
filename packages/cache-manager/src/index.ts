@@ -42,6 +42,12 @@ const addErrorListener = (store: Keyv) => {
 // Version 7 expired such an entry immediately. The cache deletes the key to keep that result.
 const isExpiredTtl = (ttl?: number) => typeof ttl === "number" && ttl < 0;
 
+// With `nonBlocking`, the caller does not wait for the store writes.
+// `allSettled()` never rejects, so a write that fails cannot stop the process.
+const settle = (operations: Array<Promise<unknown>>) => {
+	void Promise.allSettled(operations);
+};
+
 export type CreateCacheOptions = {
 	stores?: Keyv[];
 	ttl?: number;
@@ -300,7 +306,7 @@ export const createCache = (options?: CreateCacheOptions): Cache => {
 			});
 
 			if (nonBlocking && !writes) {
-				Promise.all(promises);
+				settle(promises);
 				eventEmitter.emit("set", { key, value });
 				return value;
 			}
@@ -338,7 +344,7 @@ export const createCache = (options?: CreateCacheOptions): Cache => {
 			});
 
 			if (nonBlocking) {
-				Promise.all(promises);
+				settle(promises);
 				eventEmitter.emit("mset", { list });
 				return list;
 			}
@@ -358,7 +364,7 @@ export const createCache = (options?: CreateCacheOptions): Cache => {
 		try {
 			const operations = stores.map(async (store) => store.delete(key));
 			if (nonBlocking && !writes) {
-				Promise.all(operations);
+				settle(operations);
 				eventEmitter.emit("del", { key });
 				return true;
 			}
@@ -382,7 +388,7 @@ export const createCache = (options?: CreateCacheOptions): Cache => {
 			const promises = stores.map(async (store) => store.deleteMany(keys));
 
 			if (nonBlocking) {
-				Promise.all(promises);
+				settle(promises);
 				eventEmitter.emit("mdel", { keys });
 				return true;
 			}
@@ -401,7 +407,7 @@ export const createCache = (options?: CreateCacheOptions): Cache => {
 	const clear = async () => {
 		try {
 			if (nonBlocking) {
-				Promise.all(stores.map(async (store) => store.clear()));
+				settle(stores.map(async (store) => store.clear()));
 				eventEmitter.emit("clear");
 				return true;
 			}
