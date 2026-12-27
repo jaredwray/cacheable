@@ -421,14 +421,16 @@ export const createCache = (options?: CreateCacheOptions): Cache => {
 		ttlOrOptions?: number | ((value: T) => number) | Partial<WrapOptionsRaw<T>>,
 		refreshThresholdParameter?: number | ((value: T) => number),
 	): Promise<T | StoredDataRaw<T>> => {
-		const read = async (scope?: WrapScope) => {
+		const { ttl, refreshThreshold, raw } = isObject(ttlOrOptions)
+			? ttlOrOptions
+			: { ttl: ttlOrOptions, refreshThreshold: refreshThresholdParameter };
+
+		// Concurrent callers share this operation, so it always gives the full entry.
+		const read = async (scope?: WrapScope): Promise<KeyvValue<T>> => {
 			let value: T | undefined;
 			let rawData: StoredDataRaw<T> | undefined;
 			let i = 0;
 			let remainingTtl: number | undefined;
-			const { ttl, refreshThreshold, raw } = isObject(ttlOrOptions)
-				? ttlOrOptions
-				: { ttl: ttlOrOptions, refreshThreshold: refreshThresholdParameter };
 			const resolveTtl = (result: T) => runIfFn(ttl, result) ?? options?.ttl;
 			const fill = (targets: Keyv[], value: T, ttl?: number) => {
 				const write = () => set(targets, key, value, ttl);
@@ -458,7 +460,7 @@ export const createCache = (options?: CreateCacheOptions): Cache => {
 				const ttl = resolveTtl(result)!;
 				const done = fill(stores, result, ttl);
 				if (!scope || !nonBlocking) await done;
-				return raw ? { value: result, expires: Date.now() + ttl } : result;
+				return { value: result, expires: Date.now() + ttl };
 			}
 
 			const shouldRefresh = lt(
@@ -491,12 +493,13 @@ export const createCache = (options?: CreateCacheOptions): Cache => {
 				if (!scope || !nonBlocking) await done;
 			}
 
-			return raw ? rawData : value;
+			return rawData as KeyvValue<T>;
 		};
 		const state = writesFor(key);
-		return state
+		const entry = await (state
 			? state.wrap(read)
-			: coalesceAsync(`${_cacheId}::${key}`, read);
+			: coalesceAsync(`${_cacheId}::${key}`, read));
+		return raw ? entry : entry.value;
 	};
 
 	const on = <E extends keyof Events>(event: E, listener: Events[E]) =>
