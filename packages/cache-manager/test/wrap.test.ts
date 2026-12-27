@@ -69,6 +69,32 @@ describe("wrap", () => {
 		).resolves.toEqual(data.value);
 	});
 
+	it.each([
+		{ preventStaleWrapWrites: false, rawFirst: false },
+		{ preventStaleWrapWrites: false, rawFirst: true },
+		{ preventStaleWrapWrites: true, rawFirst: false },
+		{ preventStaleWrapWrites: true, rawFirst: true },
+	])(
+		"gives each concurrent caller its own format (rawFirst: $rawFirst, preventStaleWrapWrites: $preventStaleWrapWrites)",
+		async ({ preventStaleWrapWrites, rawFirst }) => {
+			cache = createCache({ stores: [keyv], preventStaleWrapWrites });
+			const getValue = vi.fn(async () => data.value);
+			const entry = { value: data.value, expires: expect.any(Number) };
+			const expected = rawFirst ? [entry, data.value] : [data.value, entry];
+			const wrapPlain = async () => cache.wrap(data.key, getValue, { ttl });
+			const wrapRaw = async () =>
+				cache.wrap(data.key, getValue, { ttl, raw: true });
+			const calls = rawFirst ? [wrapRaw, wrapPlain] : [wrapPlain, wrapRaw];
+			const wrapBoth = async () =>
+				Promise.all(calls.map(async (call) => call()));
+
+			// The first pair fills the cache. The second pair reads the stored entry.
+			await expect(wrapBoth()).resolves.toEqual(expected);
+			await expect(wrapBoth()).resolves.toEqual(expected);
+			expect(getValue).toHaveBeenCalledTimes(1);
+		},
+	);
+
 	it("calls fn once to fetch value on cache miss when invoked multiple times", async () => {
 		const getValue = vi.fn().mockResolvedValue(data.value);
 
