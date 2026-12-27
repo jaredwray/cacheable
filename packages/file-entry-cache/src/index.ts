@@ -106,7 +106,7 @@ export type CreateOptions = Omit<FileEntryCacheOptions, "cache">;
 /**
  * Create a new FileEntryCache instance
  * @param cacheId - The cache file name
- * @param cacheDirectory - The directory to store the cache file (default: undefined, cache won't be persisted)
+ * @param cacheDirectory - The directory to store the cache file (default: '.cache')
  * @param options - Whether to use checksum to detect file changes (default: false)
  * @returns A new FileEntryCache instance
  */
@@ -125,25 +125,24 @@ export function create(
 
 	const fileEntryCache = new FileEntryCache(opts);
 
-	if (cacheDirectory) {
-		const cachePath = `${cacheDirectory}/${cacheId}`;
-		if (fs.existsSync(cachePath)) {
-			try {
-				fileEntryCache.cache = createFlatCacheFile(cachePath, opts.cache);
-			} catch (error) {
-				// If the cache file content cannot be parsed (e.g. corrupted,
-				// non-JSON, or a legacy/foreign format the parser rejects), start
-				// with an empty cache. The existing file is overwritten on the next
-				// reconcile() rather than throwing. Parse failures surface as a
-				// SyntaxError (malformed JSON) or a TypeError (valid JSON whose shape
-				// the flatted parser rejects, e.g. a top-level object instead of the
-				// expected array). Genuine IO/permission failures (e.g. EISDIR/EACCES)
-				// are re-thrown so valid cache data is not silently discarded.
-				if (error instanceof SyntaxError || error instanceof TypeError) {
-					fileEntryCache.cache = new FlatCache(opts.cache);
-				} else {
-					throw error;
-				}
+	// FlatCache sets the default directory, so load from the path that it saves to.
+	const cachePath = fileEntryCache.cache.cacheFilePath;
+	if (fs.existsSync(cachePath)) {
+		try {
+			fileEntryCache.cache = createFlatCacheFile(cachePath, opts.cache);
+		} catch (error) {
+			// If the cache file content cannot be parsed (e.g. corrupted,
+			// non-JSON, or a legacy/foreign format the parser rejects), start
+			// with an empty cache. The existing file is overwritten on the next
+			// reconcile() rather than throwing. Parse failures surface as a
+			// SyntaxError (malformed JSON) or a TypeError (valid JSON whose shape
+			// the flatted parser rejects, e.g. a top-level object instead of the
+			// expected array). Genuine IO/permission failures (e.g. EISDIR/EACCES)
+			// are re-thrown so valid cache data is not silently discarded.
+			if (error instanceof SyntaxError || error instanceof TypeError) {
+				fileEntryCache.cache = new FlatCache(opts.cache);
+			} else {
+				throw error;
 			}
 		}
 	}

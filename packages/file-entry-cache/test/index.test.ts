@@ -72,6 +72,21 @@ describe("file-entry-cache with options", () => {
 		});
 	});
 
+	test("create() without a directory loads the cache that reconcile() saved", () => {
+		const cacheId = "create-default-directory";
+		const run1 = defaultFileEntryCache.create(cacheId);
+
+		try {
+			expect(run1.getFileDescriptor("package.json").changed).toBe(true);
+			run1.reconcile();
+
+			const run2 = defaultFileEntryCache.create(cacheId);
+			expect(run2.getFileDescriptor("package.json").changed).toBe(false);
+		} finally {
+			run1.cache.removeCacheFile();
+		}
+	});
+
 	test("should initialize with hashAlgorithm", () => {
 		const fileEntryCache = new FileEntryCache({ hashAlgorithm: "sha256" });
 		expect(fileEntryCache.hashAlgorithm).toBe("sha256");
