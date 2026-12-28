@@ -691,6 +691,27 @@ describe("cacheable get method", async () => {
 		const result = await cacheable.get("key");
 		expect(result).toEqual("value");
 	});
+	test.each([{ nonBlocking: false }, { nonBlocking: true }])(
+		"should get falsy values from secondary with nonBlocking $nonBlocking",
+		async ({ nonBlocking }) => {
+			const items = [
+				{ key: "zero", value: 0 },
+				{ key: "false", value: false },
+				{ key: "empty", value: "" },
+				{ key: "null", value: null },
+			];
+			const secondary = new Keyv();
+			const cacheable = new Cacheable({ secondary, nonBlocking });
+			for (const { key, value } of items) {
+				await secondary.set(key, value);
+				expect(await cacheable.get(key)).toBe(value);
+				// The value must also go to the primary store.
+				await vi.waitFor(async () => {
+					expect(await cacheable.primary.get(key)).toBe(value);
+				});
+			}
+		},
+	);
 	test("should get many values", async () => {
 		const cacheable = new Cacheable();
 		await cacheable.set("key1", "value1");
