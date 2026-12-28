@@ -1593,7 +1593,7 @@ export class Cacheable extends Hookified {
 		| undefined
 	> {
 		const secondaryResult = await getStoreRaw<T>(secondary, key);
-		if (secondaryResult?.value) {
+		if (secondaryResult && secondaryResult.value !== undefined) {
 			// Emit cache hit for secondary store
 			this.emit(CacheableEvents.CACHE_HIT, {
 				key,
@@ -1649,7 +1649,7 @@ export class Cacheable extends Hookified {
 			throw error;
 		}
 
-		if (secondaryResult?.value) {
+		if (secondaryResult && secondaryResult.value !== undefined) {
 			this.emit(CacheableEvents.CACHE_HIT, {
 				key,
 				value: secondaryResult.value,
