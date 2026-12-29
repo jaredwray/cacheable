@@ -30,14 +30,6 @@ describe("CacheableMemory Options and Properties", () => {
 		cache.ttl = 1000;
 		expect(cache.ttl).toBe(1000);
 	});
-	test("should handle negative ttl as undefined", () => {
-		const cache = new CacheableMemory({ ttl: -1 });
-		expect(cache.ttl).toBe(undefined);
-		cache.ttl = "1s";
-		expect(cache.ttl).toBe("1s");
-		cache.ttl = undefined;
-		expect(cache.ttl).toBe(undefined);
-	});
 	test("should be able to set the hash store size", () => {
 		const cache = new CacheableMemory({ storeHashSize: 100 });
 		expect(cache.storeHashSize).toBe(100);
@@ -890,17 +882,6 @@ describe("Cacheable Memory ttl parsing", () => {
 		expectExpiry(1);
 		expectExpiry(2);
 	});
-
-	test.each([0, "0", "0s", { ttl: "0s" }])(
-		"send in %j on set to disable the default ttl",
-		async (ttl) => {
-			const cache = new CacheableMemory({ ttl: 10 });
-			cache.set("key", "value", ttl);
-			await sleep(30);
-			expect(cache.get("key")).toBe("value");
-			expect(cache.getRaw("key")?.expires).toBeUndefined();
-		},
-	);
 });
 
 describe("cacheable wrap", async () => {

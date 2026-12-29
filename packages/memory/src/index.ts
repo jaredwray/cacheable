@@ -9,12 +9,12 @@ import {
 	HashAlgorithm,
 	hashToNumberSync,
 	Stats,
-	shorthandToMilliseconds,
 	type WrapFunctionOptions,
 	wrapSync,
 } from "@cacheable/utils";
 import { Hookified } from "hookified";
 import { LruItem, LruList } from "./memory-lru.js";
+import { isInvalidDefaultTtl, timeToMilliseconds } from "./memory-ttl.js";
 
 /**
  * Lifecycle hooks fired by {@link CacheableMemory}. Register handlers with the inherited
@@ -45,9 +45,9 @@ export type StoreHashAlgorithmFunction = (
 
 /**
  * @typedef {Object} CacheableMemoryOptions
- * @property {number|string} [ttl] - Time to Live - If you set a number it is miliseconds, if you set a string it is a human-readable
- * format such as `1s` for 1 second or `1h` for 1 hour. Setting undefined means that it will use the default time-to-live. If both are
- * undefined then it will not have a time-to-live.
+ * @property {number|string|null} [ttl] - The default time-to-live. A number is in milliseconds. A string is a human-readable format
+ * such as `1s` for 1 second or `1h` for 1 hour. `undefined`, `null`, or `Infinity` gives no default. The cache ignores zero, a negative
+ * number, and `NaN`, and emits `warn`.
  * @property {number|string} [maxTtl] - Maximum Time to Live - The upper bound for any TTL set on a cache entry. If a TTL (whether from the
  * default or per-entry) exceeds this value, the entry's TTL is capped to maxTtl. Can be a number in milliseconds or a human-readable
  * format such as `1s`, `1m`, `1h`, `1d`. Default is `undefined` (no maximum).
@@ -59,7 +59,7 @@ export type StoreHashAlgorithmFunction = (
  * instance. Statistics are accessible via the `stats` property. Default is `false`.
  */
 export type CacheableMemoryOptions = {
-	ttl?: number | string;
+	ttl?: number | string | null;
 	maxTtl?: number | string;
 	useClone?: boolean;
 	lruSize?: number;
@@ -71,19 +71,60 @@ export type CacheableMemoryOptions = {
 	stats?: boolean;
 };
 
+/**
+ * The options of a write. `ttl` is relative to the time of the write, and `expire` is an absolute time.
+ * If `ttl` has a value, the cache ignores `expire`. If the object has no `ttl` property and no `expire`
+ * property, the write uses the default ttl.
+ */
 export type SetOptions = {
-	ttl?: number | string;
+	ttl?: number | string | null;
 	expire?: number | Date;
 };
 
 /**
+ * The time-to-live of a write:
+ * - An omitted ttl uses the default ttl.
+ * - A positive number, or a string such as `1h`, is the time-to-live.
+ * - `undefined`, `null`, or `Infinity` gives no expiration time, also when the cache has a default ttl.
+ * - Zero, a negative number, or a string such as `0s` deletes the key.
+ * - `NaN` causes a `TypeError`.
+ */
+export type CacheableMemoryTtl =
+	| number
+	| string
+	| SetOptions
+	| null
+	| undefined;
+
+/** The options of {@link CacheableMemory.wrap}. A `ttl` of `null` gives no expiration time. */
+export type CacheableMemoryWrapOptions = Omit<WrapFunctionOptions, "ttl"> & {
+	ttl?: number | string | null;
+};
+
+/** The options of {@link CacheableMemory.getOrSet}. A `ttl` of `null` gives no expiration time. */
+export type CacheableMemoryGetOrSetOptions = Omit<
+	GetOrSetFunctionOptions,
+	"ttl"
+> & {
+	ttl?: number | string | null;
+};
+
+/** The payload of the `warn` event for a default ttl that is not valid. */
+export type CacheableMemoryWarning = {
+	message: string;
+	ttl: unknown;
+};
+
+/**
  * The payload passed to the `BEFORE_SET` and `AFTER_SET` hooks. Inside a `BEFORE_SET` handler
- * you can reassign `key`, `value`, or `ttl` to change what gets stored.
+ * you can reassign `key`, `value`, or `ttl` to change what gets stored. The object has no `ttl`
+ * property when the caller omitted the ttl. A handler that sets `ttl` to `undefined` gives the
+ * value no expiration time.
  */
 export type CacheableMemoryHookItem<T = unknown> = {
 	key: string;
 	value: T;
-	ttl?: number | string | SetOptions;
+	ttl?: CacheableMemoryTtl;
 };
 
 /** The payload passed to the `AFTER_GET` hook. `result` is `undefined` on a cache miss. */
@@ -104,32 +145,11 @@ export type CacheableMemoryAfterGetManyItem<T = unknown> = {
 export const defaultStoreHashSize = 1; // Default is 1. One Map store needs no hash for a key.
 export const maximumMapSize = 16_777_216; // Maximum size of a Map is 16,777,216 (2^24) due to the way JavaScript handles memory allocation
 
-// The parse of a time string is slow. The cache keeps the results for the strings that it gets.
-const parsedTimeLimit = 100;
-const parsedTimes = new Map<string, number>();
+/** Shows that the caller omitted the ttl. This is different from an explicit `undefined`. */
+const omittedTtl = Symbol("omittedTtl");
 
-/**
- * Converts a time to milliseconds. The time is a number of milliseconds or a string such as `1h`.
- * @param {number|string} time - The time
- * @returns {number} - The time in milliseconds
- */
-function timeToMilliseconds(time: number | string): number {
-	if (typeof time === "number") {
-		return time;
-	}
-
-	let milliseconds = parsedTimes.get(time);
-	if (milliseconds === undefined) {
-		milliseconds = shorthandToMilliseconds(time) as number;
-		if (parsedTimes.size >= parsedTimeLimit) {
-			parsedTimes.clear();
-		}
-
-		parsedTimes.set(time, milliseconds);
-	}
-
-	return milliseconds;
-}
+/** Shows that a write must delete the key. */
+const deleteKey = Symbol("deleteKey");
 
 export class CacheableMemory extends Hookified {
 	private readonly _lru = new LruList();
@@ -153,8 +173,12 @@ export class CacheableMemory extends Hookified {
 	constructor(options?: CacheableMemoryOptions) {
 		super({ throwOnEmptyListeners: false });
 
-		if (options?.ttl) {
-			this.setTtl(options.ttl);
+		if (options?.ttl !== undefined) {
+			const warning = this.setTtl(options.ttl);
+			if (warning) {
+				// The caller can add a listener only after the constructor returns.
+				queueMicrotask(() => this.emit("warn", warning));
+			}
 		}
 
 		if (options?.maxTtl !== undefined) {
@@ -209,10 +233,14 @@ export class CacheableMemory extends Hookified {
 
 	/**
 	 * Sets the time-to-live
-	 * @param {number|string|undefined} value - The time-to-live in miliseconds or a human-readable format (example '1s' = 1 second, '1h' = 1 hour). If undefined, it will not have a time-to-live.
+	 * @param {number|string|null|undefined} value - The time-to-live in miliseconds or a human-readable format (example '1s' = 1 second, '1h' = 1 hour).
+	 * `undefined`, `null`, or `Infinity` clears the default. Zero, a negative number, or `NaN` does not change the default, and the cache emits `warn`.
 	 */
-	public set ttl(value: number | string | undefined) {
-		this.setTtl(value);
+	public set ttl(value: number | string | null | undefined) {
+		const warning = this.setTtl(value);
+		if (warning) {
+			this.emit("warn", warning);
+		}
 	}
 
 	/**
@@ -497,39 +525,62 @@ export class CacheableMemory extends Hookified {
 	 * Sets the value of the key
 	 * @param {string} key - The key to set the value
 	 * @param {any} value - The value to set
-	 * @param {number|string|SetOptions} [ttl] - Time to Live - If you set a number it is miliseconds, if you set a string it is a human-readable.
+	 * @param {number|string|SetOptions|null} [ttl] - Time to Live - If you set a number it is miliseconds, if you set a string it is a human-readable.
 	 * If you want to set expire directly you can do that by setting the expire property in the SetOptions.
-	 * If you set undefined, it will use the default time-to-live. If both are undefined then it will not have a time-to-live.
-	 * If you set 0, the value will not have a time-to-live.
+	 * If you omit it, the value gets the default time-to-live. If you set `undefined`, `null`, or `Infinity`, the value has no expiration time.
+	 * If you set zero or a negative number, the cache deletes the key.
+	 * @throws {TypeError} If the ttl is `NaN`. The cache does not change the key.
 	 * @returns {void}
 	 */
 	public set(
 		key: string,
 		// biome-ignore lint/suspicious/noExplicitAny: type format
 		value: any,
-		ttl?: number | string | SetOptions,
+		// The length of a rest parameter shows if the caller omitted the ttl.
+		...rest: [ttl?: CacheableMemoryTtl]
 	): void {
 		if (this.hasHooks()) {
-			const hookItem = { key, value, ttl };
+			const hookItem: CacheableMemoryHookItem = { key, value };
+			if (rest.length > 0) {
+				hookItem.ttl = rest[0];
+			}
+
 			this.hookSync(CacheableMemoryHooks.BEFORE_SET, hookItem);
-			this.write(hookItem.key, hookItem.value, hookItem.ttl);
+			this.write(
+				hookItem.key,
+				hookItem.value,
+				"ttl" in hookItem ? hookItem.ttl : omittedTtl,
+			);
 			this.hookSync(CacheableMemoryHooks.AFTER_SET, hookItem);
 			return;
 		}
 
-		this.write(key, value, ttl);
+		this.write(key, value, rest.length > 0 ? rest[0] : omittedTtl);
 	}
 
 	/**
 	 * Sets the values of the keys
 	 * @param {Array<CacheableItem | CacheableMemoryHookItem>} items - The items to set. The `ttl` of an item
-	 * can be a number, a string, or a `SetOptions` object, as in `set()`.
+	 * has the same rules as in `set()`. An item with no `ttl` property gets the default ttl. If a key is in
+	 * more than one item, the last item wins.
+	 * @throws {TypeError} If a ttl is `NaN`. The cache does not change any key.
 	 * @returns {void}
 	 */
 	public setMany(items: Array<CacheableItem | CacheableMemoryHookItem>): void {
 		this.hookSync(CacheableMemoryHooks.BEFORE_SET_MANY, items);
 		for (const item of items) {
-			this.set(item.key, item.value, item.ttl);
+			// Find an incorrect ttl before the first write.
+			if (item.ttl !== undefined) {
+				this.getExpires(item.ttl);
+			}
+		}
+
+		for (const item of items) {
+			if ("ttl" in item) {
+				this.set(item.key, item.value, item.ttl);
+			} else {
+				this.set(item.key, item.value);
+			}
 		}
 
 		this.hookSync(CacheableMemoryHooks.AFTER_SET_MANY, items);
@@ -855,19 +906,20 @@ export class CacheableMemory extends Hookified {
 	/**
 	 * Wrap the function for caching
 	 * @param {Function} function_ - The function to wrap
-	 * @param {Object} [options] - The options to wrap
+	 * @param {Object} [options] - The options to wrap. If you omit `ttl`, each write uses the default ttl of that time.
 	 * @returns {Function} - The wrapped function
 	 */
 	// biome-ignore lint/suspicious/noExplicitAny: type format
 	public wrap<T, Arguments extends any[]>(
 		function_: (...arguments_: Arguments) => T,
-		options?: WrapFunctionOptions,
+		options?: CacheableMemoryWrapOptions,
 	): (...arguments_: Arguments) => T {
+		const hasTtl = Boolean(options && "ttl" in options);
 		const wrapOptions = {
-			ttl: options?.ttl ?? this._ttl,
+			ttl: hasTtl ? (options?.ttl ?? undefined) : this._ttl,
 			keyPrefix: options?.keyPrefix,
 			createKey: options?.createKey,
-			cache: this as CacheSyncInstance,
+			cache: hasTtl ? (this as CacheSyncInstance) : this.withDefaultTtl(),
 		};
 
 		return wrapSync<T>(function_, wrapOptions);
@@ -878,27 +930,44 @@ export class CacheableMemory extends Hookified {
 	 * cache-aside helper: if the key is present its value is returned, otherwise `function_` is
 	 * invoked, its result is stored, and that result is returned.
 	 *
-	 * The value is stored using `options.ttl`, falling back to the instance default `ttl`. Because
-	 * the cache is synchronous there is no request coalescing — concurrent callers cannot stampede
-	 * the setter the way they can with an async cache.
+	 * The value is stored using `options.ttl`. If you omit it, the value gets the instance default
+	 * `ttl`. The rules for `options.ttl` are the same as in `set()`. Because the
+	 * cache is synchronous there is no request coalescing — concurrent callers cannot stampede the
+	 * setter the way they can with an async cache.
 	 * @param {GetOrSetSyncKey} key - The key to get or set. Can also be a function that returns the key.
 	 * @param {() => T} function_ - The function that computes the value on a cache miss.
-	 * @param {GetOrSetFunctionOptions} [options] - Options such as `ttl`, `cacheErrors`, and `throwErrors`.
+	 * @param {CacheableMemoryGetOrSetOptions} [options] - Options such as `ttl`, `cacheErrors`, and `throwErrors`.
 	 * @returns {T | undefined} - The cached or freshly computed value
 	 */
 	public getOrSet<T>(
 		key: GetOrSetSyncKey,
 		function_: () => T,
-		options?: GetOrSetFunctionOptions,
+		options?: CacheableMemoryGetOrSetOptions,
 	): T | undefined {
+		const hasTtl = Boolean(options && "ttl" in options);
 		const getOrSetOptions: GetOrSetSyncOptions = {
 			cache: this as CacheSyncInstance,
-			ttl: options?.ttl ?? this._ttl,
+			ttl: hasTtl ? (options?.ttl ?? undefined) : this._ttl,
 			cacheErrors: options?.cacheErrors,
 			throwErrors: options?.throwErrors,
 		};
 
 		return getOrSetSync<T>(key, function_, getOrSetOptions);
+	}
+
+	/**
+	 * Makes a view of this cache for `wrapSync()`. That function always gives a ttl to `set()`. The view
+	 * omits it, thus each write uses the default ttl.
+	 * @returns {CacheSyncInstance} - The view
+	 */
+	private withDefaultTtl(): CacheSyncInstance {
+		return {
+			get: (key) => this.get(key),
+			has: this.has.bind(this),
+			set: (key, value) => this.set(key, value),
+			on: this.on.bind(this),
+			emit: (event, ...arguments_) => this.emit(event, ...arguments_),
+		};
 	}
 
 	/**
@@ -941,20 +1010,20 @@ export class CacheableMemory extends Hookified {
 	 * Writes a value to the store. This function does not call the set hooks.
 	 * @param {string} key - The key to set the value
 	 * @param {any} value - The value to set
-	 * @param {number|string|SetOptions} [ttl] - The time-to-live of the value
+	 * @param {CacheableMemoryTtl | symbol} ttl - The time-to-live of the value, or `omittedTtl`
 	 * @returns {void}
 	 */
 	private write(
 		key: string,
 		// biome-ignore lint/suspicious/noExplicitAny: type format
 		value: any,
-		ttl?: number | string | SetOptions,
+		ttl: CacheableMemoryTtl | typeof omittedTtl,
 	): void {
-		const effectiveTtl = ttl ?? this._ttl;
-		const expires =
-			effectiveTtl === undefined && this._maxTtl === undefined
-				? undefined
-				: this.getExpires(effectiveTtl);
+		const expires = this.getExpires(ttl);
+		if (expires === deleteKey) {
+			this.delete(key);
+			return;
+		}
 
 		const store = this.getStore(key);
 		const useLru = this._lruSize > 0;
@@ -1068,34 +1137,53 @@ export class CacheableMemory extends Hookified {
 	}
 
 	/**
-	 * Calculates the expiration time of a new item. A ttl of `0`, or a string such as `"0s"`, disables
-	 * the ttl. The `maxTtl` option is the upper limit of the result.
-	 * @param {number|string|SetOptions|undefined} ttl - The ttl of the item
-	 * @returns {number|undefined} - The expiration time, or undefined if the item does not expire
+	 * Calculates the expiration time of a new item. The `maxTtl` option is the upper limit of the result.
+	 * @param {CacheableMemoryTtl | symbol} ttl - The ttl of the item, or `omittedTtl` for the default ttl
+	 * @returns {number|undefined|symbol} - The expiration time, `undefined` if the item does not expire, or
+	 * `deleteKey` if the ttl is zero or negative
+	 * @throws {TypeError} If the ttl is `NaN`
 	 */
 	private getExpires(
-		ttl: number | string | SetOptions | undefined,
-	): number | undefined {
-		// One clock read for each item. A clock read is slow.
-		const now = Date.now();
+		ttl: CacheableMemoryTtl | typeof omittedTtl,
+	): number | undefined | typeof deleteKey {
+		let relativeTtl: number | string | null | undefined;
 		let expires: number | undefined;
-		if (typeof ttl === "object") {
-			if (ttl.expire) {
+		if (ttl === omittedTtl) {
+			relativeTtl = this._ttl;
+		} else if (typeof ttl === "object" && ttl !== null) {
+			if (ttl.ttl !== undefined && ttl.ttl !== null) {
+				relativeTtl = ttl.ttl;
+			} else if (ttl.expire) {
 				expires =
 					typeof ttl.expire === "number" ? ttl.expire : ttl.expire.getTime();
+			} else if (!("ttl" in ttl) && !("expire" in ttl)) {
+				relativeTtl = this._ttl;
 			}
+		} else {
+			relativeTtl = ttl;
+		}
 
-			if (ttl.ttl) {
-				const milliseconds = timeToMilliseconds(ttl.ttl);
-				if (milliseconds !== 0) {
-					expires = now + milliseconds;
-				}
-			}
-		} else if (ttl !== undefined) {
-			const milliseconds = timeToMilliseconds(ttl);
-			if (milliseconds !== 0) {
-				expires = now + milliseconds;
-			}
+		const milliseconds =
+			relativeTtl === undefined || relativeTtl === null
+				? Number.POSITIVE_INFINITY
+				: timeToMilliseconds(relativeTtl);
+		if (Number.isNaN(milliseconds)) {
+			throw new TypeError("The ttl must not be NaN.");
+		}
+
+		if (milliseconds <= 0) {
+			return deleteKey;
+		}
+
+		const hasTtl = milliseconds !== Number.POSITIVE_INFINITY;
+		if (!hasTtl && this._maxTtl === undefined) {
+			return expires;
+		}
+
+		// One clock read for each item. A clock read is slow.
+		const now = Date.now();
+		if (hasTtl) {
+			expires = now + milliseconds;
 		}
 
 		if (this._maxTtl !== undefined) {
@@ -1108,14 +1196,28 @@ export class CacheableMemory extends Hookified {
 		return expires;
 	}
 
-	private setTtl(ttl: number | string | undefined): void {
-		if (typeof ttl === "string" || ttl === undefined) {
-			this._ttl = ttl;
-		} else if (ttl > 0) {
-			this._ttl = ttl;
-		} else {
+	/**
+	 * Sets the default ttl. A default ttl that is not valid does not change the current default.
+	 * @param {number|string|null|undefined} ttl - The default ttl
+	 * @returns {CacheableMemoryWarning|undefined} - The warning to emit, if the ttl is not valid
+	 */
+	private setTtl(
+		ttl: number | string | null | undefined,
+	): CacheableMemoryWarning | undefined {
+		if (ttl === undefined || ttl === null) {
 			this._ttl = undefined;
+			return undefined;
 		}
+
+		if (isInvalidDefaultTtl(ttl)) {
+			return {
+				message: `The default ttl must be more than zero. The cache ignored the value: ${ttl}`,
+				ttl,
+			};
+		}
+
+		this._ttl = Number(ttl) === Number.POSITIVE_INFINITY ? undefined : ttl;
+		return undefined;
 	}
 
 	private setMaxTtl(maxTtl: number | string | undefined): void {

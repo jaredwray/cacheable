@@ -471,6 +471,13 @@ describe("flat-cache ttl of zero with a default ttl", () => {
 		expect(expiresOf(cache, "foo")).toBeUndefined();
 	});
 
+	test("should not change the zero ttl rule of the memory cache", () => {
+		const cache = new FlatCache(options);
+		cache.set("foo", "bar", 0);
+		cache.cache.set("foo", "bar", 0);
+		expect(cache.get("foo")).toBeUndefined();
+	});
+
 	test("should report an incorrect default ttl on a write and not in the constructor", () => {
 		const cache = new FlatCache({ cacheDir, ttl: "incorrect" });
 		expect(() => cache.set("foo", "bar")).toThrow("Unsupported time format");
