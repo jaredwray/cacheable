@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import { faker } from "@faker-js/faker";
-import { describe, expect, test } from "vitest";
+import { stringify } from "flatted";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import defaultFlatCache, {
 	clearAll,
 	clearCacheById,
@@ -221,23 +222,6 @@ describe("flat-cache load from persisted cache", () => {
 		firstCache.destroy(true);
 	});
 
-	test("should keep an item with a ttl of 0 after each reload with a default ttl", async () => {
-		const cacheDir = ".cachefoo457";
-		const cacheId = "cache4";
-		const firstCache = new FlatCache({ cacheDir, cacheId });
-		firstCache.setKey("foo", "bar", 0);
-		firstCache.save();
-		const secondCache = new FlatCache({ cacheDir, cacheId, ttl: 50 });
-		secondCache.load();
-		secondCache.save();
-		const thirdCache = new FlatCache({ cacheDir, cacheId, ttl: 50 });
-		thirdCache.load();
-		await sleep(100);
-		expect(secondCache.getKey("foo")).toBe("bar");
-		expect(thirdCache.getKey("foo")).toBe("bar");
-		firstCache.destroy(true);
-	});
-
 	test("should apply the default ttl on load to an item that was set with no ttl", async () => {
 		const cacheDir = ".cachefoo458";
 		const cacheId = "cache4";
@@ -263,29 +247,6 @@ describe("flat-cache load from persisted cache", () => {
 		secondCache.load();
 		expect(secondCache.items[0].expires).toBe(firstCache.items[0].expires);
 		expect(secondCache.items[0].expires).toBeGreaterThan(Date.now());
-		firstCache.destroy(true);
-	});
-
-	test("should keep an item with a ttl of 0 after a file stream load and a save", async () => {
-		const cacheDir = ".cachefoo460";
-		const cacheId = "cache4";
-		const firstCache = new FlatCache({ cacheDir, cacheId });
-		firstCache.setKey("foo", "bar", 0);
-		firstCache.save();
-		const secondCache = new FlatCache({ cacheDir, cacheId, ttl: 50 });
-		await new Promise<void>((resolve, reject) => {
-			secondCache.loadFileStream(
-				firstCache.cacheFilePath,
-				() => {},
-				resolve,
-				reject,
-			);
-		});
-		secondCache.save();
-		const thirdCache = new FlatCache({ cacheDir, cacheId, ttl: 50 });
-		thirdCache.load();
-		await sleep(100);
-		expect(thirdCache.getKey("foo")).toBe("bar");
 		firstCache.destroy(true);
 	});
 
@@ -378,6 +339,150 @@ describe("flat-cache load from persisted cache", () => {
 		await sleep(10);
 
 		expect(errorMessage).toBeDefined();
+	});
+});
+
+describe("flat-cache ttl of zero with a default ttl", () => {
+	const cacheDir = ".cachefoo-zero-ttl";
+	const options = { cacheDir, cacheId: "zero", ttl: 1000 };
+
+	const loaders = {
+		load: async (cache: FlatCache) => {
+			cache.load();
+		},
+		loadFile: async (cache: FlatCache) => {
+			cache.loadFile(cache.cacheFilePath);
+		},
+		loadFileStream: async (cache: FlatCache) =>
+			new Promise<void>((resolve, reject) => {
+				cache.loadFileStream(cache.cacheFilePath, () => {}, resolve, reject);
+			}),
+	};
+	const loaderNames = Object.keys(loaders) as Array<keyof typeof loaders>;
+
+	const writeItems = (items: unknown) => {
+		fs.mkdirSync(cacheDir, { recursive: true });
+		fs.writeFileSync(new FlatCache(options).cacheFilePath, stringify(items));
+	};
+
+	const expiresOf = (cache: FlatCache, key: string) =>
+		cache.items.find((item) => item.key === key)?.expires;
+
+	beforeEach(() => {
+		vi.useFakeTimers({ toFake: ["Date"] });
+	});
+
+	afterEach(() => {
+		vi.useRealTimers();
+		fs.rmSync(cacheDir, { recursive: true, force: true });
+	});
+
+	test.each(loaderNames)(
+		"should keep the zero override and the deadlines after two cycles of save and %s",
+		async (loader) => {
+			const start = Date.now();
+			let cache = new FlatCache(options);
+			cache.set("number", "value", 0);
+			cache.set("string", "value", "0");
+			cache.setKey("shorthand", "value", "0s");
+			cache.set("omitted", "value");
+			cache.setKey("undefined", "value", undefined);
+			cache.set("positive", "value", "5s");
+			cache.set("replaced", "value", 0);
+			cache.set("replaced", "value", 5000);
+
+			for (let cycle = 0; cycle < 2; cycle++) {
+				cache.save();
+				vi.advanceTimersByTime(100);
+				cache = new FlatCache(options);
+				await loaders[loader](cache);
+			}
+
+			expect(expiresOf(cache, "omitted")).toBe(start + 1000);
+			expect(expiresOf(cache, "undefined")).toBe(start + 1000);
+			expect(expiresOf(cache, "positive")).toBe(start + 5000);
+			expect(expiresOf(cache, "replaced")).toBe(start + 5000);
+			vi.advanceTimersByTime(60_000);
+			expect(cache.keys()).toEqual(["number", "string", "shorthand"]);
+		},
+	);
+
+	test.each(loaderNames)(
+		"should restore a zero override from the object format with %s",
+		async (loader) => {
+			writeItems({ foo: { key: "foo", value: "bar", expires: 0 } });
+
+			let cache = new FlatCache(options);
+			await loaders[loader](cache);
+			cache.save();
+			cache = new FlatCache(options);
+			cache.load();
+			vi.advanceTimersByTime(60_000);
+
+			expect(cache.get("foo")).toBe("bar");
+		},
+	);
+
+	test.each([
+		// The two array loaders are different: only loadFileStream() ignores the default ttl
+		{ loader: "loadFile", format: "array", inherits: true },
+		{ loader: "loadFile", format: "object", inherits: false },
+		{ loader: "loadFileStream", format: "array", inherits: false },
+	] as const)(
+		"should load an item with no expires from the $format format with $loader",
+		async ({ loader, format, inherits }) => {
+			const item = { key: "foo", value: "bar" };
+			writeItems(format === "array" ? [item] : { foo: item });
+
+			const cache = new FlatCache(options);
+			await loaders[loader](cache);
+
+			expect(expiresOf(cache, "foo")).toBe(
+				inherits ? Date.now() + 1000 : undefined,
+			);
+			// The item is not an explicit zero, so the next array load applies the default ttl
+			cache.save();
+			const nextCache = new FlatCache(options);
+			nextCache.load();
+			expect(expiresOf(nextCache, "foo")).toBe(Date.now() + 1000);
+		},
+	);
+
+	test("should save the deadline that a hook gives to a write with a ttl of 0", () => {
+		const cache = new FlatCache(options);
+		cache.cache.onHook({
+			event: "BEFORE_SET",
+			handler: (item: { ttl?: number }) => {
+				item.ttl = 5000;
+			},
+		});
+		cache.set("foo", "bar", 0);
+		cache.save();
+
+		const nextCache = new FlatCache(options);
+		nextCache.load();
+		expect(expiresOf(nextCache, "foo")).toBe(Date.now() + 5000);
+	});
+
+	test.each([0, "0", "0s"])("should ignore a default ttl of %j", (ttl) => {
+		const cache = new FlatCache({ cacheDir, ttl });
+		cache.set("foo", "bar");
+		expect(cache.cache.ttl).toBeUndefined();
+		expect(expiresOf(cache, "foo")).toBeUndefined();
+	});
+
+	test("should report an incorrect default ttl on a write and not in the constructor", () => {
+		const cache = new FlatCache({ cacheDir, ttl: "incorrect" });
+		expect(() => cache.set("foo", "bar")).toThrow("Unsupported time format");
+	});
+
+	test("should inherit the default for a ttl of null and give no expiration time for NaN", () => {
+		const cache = new FlatCache(options);
+		cache.set("null", "value", null as unknown as undefined);
+		cache.set("nan", "value", Number.NaN);
+		expect(expiresOf(cache, "null")).toBe(Date.now() + 1000);
+		vi.advanceTimersByTime(60_000);
+		expect(cache.keys()).toEqual(["nan"]);
 	});
 });
 

@@ -91,6 +91,7 @@ This will load the cache from the `./cacheAltDirectory` directory with the `cach
 - Node.js 22.19 or later is necessary.
 - `keys()`, `items`, `all()`, and the cache file give the items in the sequence in which you first set each key. In `v6`, the sequence came from a hash of each key. After `load()`, the sequence is the sequence in the cache file.
 - The `cache` property is a `CacheableMemory` instance from `@cacheable/memory` version 3. Its `storeHashSize` is `1` by default. In `v6`, it was `16`. Refer to [v2 to v3 Changes](https://github.com/jaredwray/cacheable/tree/main/packages/memory#v2-to-v3-changes) for the other changes.
+- A `BEFORE_SET` hook on the `cache` property gets `{ ttl: undefined }` for an item that you set with a `ttl` of `0`. In `v6`, it got the `ttl` that you set.
 
 The API of `FlatCache` does not change. The format of the cache file does not change. `v7` reads a cache file that `v6` wrote, and `v6` reads a cache file that `v7` wrote.
 
