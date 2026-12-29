@@ -39,9 +39,9 @@ test("should get a value from the secondary store and respect its ttl", async ()
 });
 
 /*
-	Should get a value from the secondary store and respect its zero-ttl when setting the value in the primary store (item specific zero-ttl)
+	Should get a value from the secondary store and respect its null ttl when setting the value in the primary store (item specific null ttl)
 */
-test("secondar store as a zero ttl set", async () => {
+test("should respect a null ttl of an item in the secondary store", async () => {
 	const instance1Primary = new Keyv();
 	const instance2Primary = new Keyv();
 
@@ -59,7 +59,7 @@ test("secondar store as a zero ttl set", async () => {
 	});
 
 	// Set the value in the first instance
-	await instance1.set("key", "value", 0);
+	await instance1.set("key", "value", null);
 
 	await sleep(25);
 

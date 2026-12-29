@@ -12,6 +12,7 @@ export enum CacheableHooks {
 
 export enum CacheableEvents {
 	ERROR = "error",
+	WARN = "warn",
 	CACHE_HIT = "cache:hit",
 	CACHE_MISS = "cache:miss",
 }

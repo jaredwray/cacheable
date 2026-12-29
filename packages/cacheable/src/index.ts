@@ -3,24 +3,30 @@ import {
 	Stats as CacheableStats,
 	type CacheInstance,
 	CacheTags,
-	calculateTtlFromExpiration,
 	type GetOrSetKey,
 	type GetOrSetOptions,
-	getCascadingTtl,
 	getOrSet,
 	HashAlgorithm,
 	hash,
 	hashSync,
 	isKeyvInstance,
-	type PerStoreTtl,
-	resolvePerStoreTtl,
-	shorthandToMilliseconds,
 	wrap,
 } from "@cacheable/utils";
 import { type HookFn, Hookified, type IHook } from "hookified";
 import { Keyv, type KeyvEntry } from "keyv";
 import { CacheableEvents, CacheableHooks } from "./enums.js";
 import { CacheableSync, CacheableSyncEvents } from "./sync.js";
+import {
+	isInvalidDefaultTtl,
+	isPerStoreTtl,
+	omittedTtl,
+	resolveTtl,
+	selectStoreTtl,
+	type TtlInput,
+	toKeyvTtl,
+	toPublicTtl,
+	withPerStoreTtl,
+} from "./ttl.js";
 import type {
 	CacheableAfterGetItem,
 	CacheableAfterGetManyItem,
@@ -29,8 +35,11 @@ import type {
 	CacheableSecondarySetsPrimaryItem,
 	CacheableSetItem,
 	CacheableStore,
+	CacheableTtl,
+	CacheableWarning,
 	GetOptions,
 	GetOrSetFunctionOptions,
+	PerStoreTtl,
 	SetOptions,
 	StoredDataRaw,
 	WrapFunctionOptions,
@@ -95,6 +104,11 @@ type PrimaryBackfillController = {
 	resolveDone: () => void;
 };
 
+/** The ttl of each store in milliseconds. `Infinity` is no expiration time. */
+type StoreTtls = { primary: number; secondary?: number };
+
+type StoreWrite = StoreTtls & { item: CacheableSetItem };
+
 export class Cacheable extends Hookified {
 	private static _instance?: Cacheable;
 	private readonly _forwardedStores = new WeakSet<Keyv>();
@@ -112,6 +126,7 @@ export class Cacheable extends Hookified {
 		string,
 		Set<PrimaryBackfillController>
 	>();
+	private readonly _primaryBackfillHolds = new Map<string, number>();
 	/**
 	 * Creates a new cacheable instance
 	 * @param {CacheableOptions} [options] The options for the cacheable instance
@@ -137,8 +152,12 @@ export class Cacheable extends Hookified {
 			this._stats.enabled = options.stats;
 		}
 
-		if (options?.ttl) {
-			this.setTtl(options.ttl);
+		if (options?.ttl !== undefined) {
+			const warning = this.setTtl(options.ttl);
+			if (warning) {
+				// The caller can add a listener only after the constructor returns.
+				queueMicrotask(() => this.emit(CacheableEvents.WARN, warning));
+			}
 		}
 
 		if (options?.maxTtl !== undefined) {
@@ -350,12 +369,13 @@ export class Cacheable extends Hookified {
 	/**
 	 * Sets the time-to-live for the cacheable instance and will be used as the default value.
 	 * If you set a number it is miliseconds, if you set a string it is a human-readable
-	 * format such as `1s` for 1 second or `1h` for 1 hour. Setting undefined means that
-	 * there is no time-to-live.
+	 * format such as `1s` for 1 second or `1h` for 1 hour. `undefined`, `null`, or `Infinity`
+	 * clears the default. Zero, a negative number, or `NaN` does not change the default, and the
+	 * instance emits `warn`.
 	 *
 	 * [Learn more about time-to-live](https://cacheable.org/docs/cacheable/#shorthand-for-time-to-live-ttl).
 	 *
-	 * @param {number | string | undefined} ttl The time-to-live for the cacheable instance
+	 * @param {number | string | null | undefined} ttl The time-to-live for the cacheable instance
 	 * @example
 	 * ```typescript
 	 * const cacheable = new Cacheable();
@@ -367,8 +387,11 @@ export class Cacheable extends Hookified {
 	 * cacheable.ttl = 3600000; // Set the time-to-live to 1 hour
 	 * ```
 	 */
-	public set ttl(ttl: number | string | undefined) {
-		this.setTtl(ttl);
+	public set ttl(ttl: CacheableTtl) {
+		const warning = this.setTtl(ttl);
+		if (warning) {
+			this.emit(CacheableEvents.WARN, warning);
+		}
 	}
 
 	/**
@@ -816,130 +839,116 @@ export class Cacheable extends Hookified {
 	 * Sets the value of the key. If the secondary store is set then it will also set the value in the secondary store.
 	 * @param {string} key the key to set the value of
 	 * @param {T} value The value to set
-	 * @param {number | string | SetOptions} [ttlOrOptions] set a number it is miliseconds, set a string it is a human-readable
-	 * format such as `1s` for 1 second or `1h` for 1 hour. Setting undefined means that it will use the default time-to-live.
+	 * @param {number | string | null | SetOptions} [ttlOrOptions] set a number it is miliseconds, set a string it is a human-readable
+	 * format such as `1s` for 1 second or `1h` for 1 hour. If you omit it, the value gets the default time-to-live. `undefined`,
+	 * `null`, or `Infinity` gives no expiration time. Zero or a negative number deletes the key.
 	 * You can also pass a {@link SetOptions} object such as `{ ttl: '1h', tags: ['user:42'] }` to associate the entry with
 	 * tags for tag-based invalidation. To give each store its own TTL for this operation, pass a per-store object as the
 	 * `ttl`, such as `{ ttl: { primary: '10s', secondary: '5m' } }`.
-	 * @returns {boolean} Whether the value was set
+	 * @returns {boolean} Whether the value was set, or the key was deleted because of the ttl
+	 * @throws {TypeError} If the ttl is `NaN`. The stores do not change.
 	 */
 	public async set<T>(
 		key: string,
 		value: T,
-		ttlOrOptions?: number | string | SetOptions,
+		// The length of a rest parameter shows if the caller omitted the ttl.
+		...rest: [ttlOrOptions?: CacheableTtl | SetOptions]
 	): Promise<boolean> {
+		const [ttlOrOptions] = rest;
+		const hasOptions =
+			typeof ttlOrOptions === "object" && ttlOrOptions !== null;
+		const options: SetOptions = hasOptions ? ttlOrOptions : {};
+		let ttlInput: TtlInput = omittedTtl;
+		if (hasOptions) {
+			ttlInput = "ttl" in ttlOrOptions ? ttlOrOptions.ttl : omittedTtl;
+		} else if (rest.length > 0) {
+			ttlInput = ttlOrOptions as CacheableTtl;
+		}
+
+		// An incorrect ttl must fail before the first change.
+		this.assertTtl(ttlInput);
 		const primaryBackfillBarrier = this.cancelPrimaryBackfills([key]);
 		let result = false;
-		const options: SetOptions =
-			typeof ttlOrOptions === "object" && ttlOrOptions !== null
-				? ttlOrOptions
-				: { ttl: ttlOrOptions ?? undefined };
 		const nonBlocking = options.nonBlocking ?? this._nonBlocking;
-		const { primary: explicitPrimaryTtl, secondary: explicitSecondaryTtl } =
-			resolvePerStoreTtl(options.ttl);
-		const maxTtlMs = shorthandToMilliseconds(this._maxTtl);
+		const releaseBackfills = this.holdPrimaryBackfills([key]);
+		const promises: Array<Promise<boolean>> = [];
+		let expired = false;
 		try {
 			await primaryBackfillBarrier;
-			let primaryTtl = getCascadingTtl(
-				this._ttl,
-				this._primary.ttl,
-				explicitPrimaryTtl,
-			);
-			primaryTtl = this.capTtl(primaryTtl, maxTtlMs);
+			let ttls = this.resolveTtls(ttlInput);
 			// Build the hook item with a tracked `ttl` accessor so we can tell whether the
 			// BEFORE_SET handler explicitly assigned a ttl — assigning the same value still counts
 			// as an override. The handler may assign a number, a shorthand string, or a per-store
 			// object (`{ primary, secondary }`) to give each store its own expiration.
-			let hookTtl: number | string | PerStoreTtl | undefined = primaryTtl;
+			let hookTtl: CacheableTtl | PerStoreTtl = toPublicTtl(ttls.primary);
 			let ttlOverridden = false;
 			const item = {
 				key,
 				value,
 				tags: options.tags,
-				get ttl(): number | string | PerStoreTtl | undefined {
+				get ttl(): CacheableTtl | PerStoreTtl {
 					return hookTtl;
 				},
-				set ttl(value: number | string | PerStoreTtl | undefined) {
+				set ttl(value: CacheableTtl | PerStoreTtl) {
 					hookTtl = value;
 					ttlOverridden = true;
 				},
 			};
 			await this.hook(CacheableHooks.BEFORE_SET, item);
 
-			// Resolve the effective per-store ttls from whatever the hook left behind. When the hook
-			// did not touch the ttl, each store keeps its own cascade (today's behavior). When the
-			// hook set a per-store object, each field is honored independently and an omitted field
-			// falls back to that store's cascade. A scalar applies to every store.
-			let primaryTtlEffective: number | undefined;
-			let secondaryTtlEffective: number | undefined;
-			if (!ttlOverridden) {
-				primaryTtlEffective = primaryTtl;
-				secondaryTtlEffective = this._secondary
-					? getCascadingTtl(
-							this._ttl,
-							this._secondary.ttl,
-							explicitSecondaryTtl,
-						)
-					: undefined;
-			} else if (typeof hookTtl === "object" && hookTtl !== null) {
-				const { primary: hookPrimaryTtl, secondary: hookSecondaryTtl } =
-					resolvePerStoreTtl(hookTtl);
-				primaryTtlEffective =
-					hookPrimaryTtl ??
-					getCascadingTtl(this._ttl, this._primary.ttl, explicitPrimaryTtl);
-				secondaryTtlEffective = this._secondary
-					? (hookSecondaryTtl ??
-						getCascadingTtl(
-							this._ttl,
-							this._secondary.ttl,
-							explicitSecondaryTtl,
-						))
-					: undefined;
-			} else {
-				const hookScalarTtl = shorthandToMilliseconds(hookTtl);
-				primaryTtlEffective = hookScalarTtl;
-				secondaryTtlEffective = this._secondary ? hookScalarTtl : undefined;
+			// When the hook did not touch the ttl, each store keeps its own ttl. When the hook set a
+			// per-store object, a field that the object omits keeps the ttl from the caller. A scalar
+			// applies to every store.
+			if (ttlOverridden) {
+				ttls = this.resolveTtls(
+					isPerStoreTtl(hookTtl) ? withPerStoreTtl(ttlInput, hookTtl) : hookTtl,
+				);
 			}
-			primaryTtlEffective = this.capTtl(primaryTtlEffective, maxTtlMs);
-			secondaryTtlEffective = this.capTtl(secondaryTtlEffective, maxTtlMs);
+
 			// Normalize the hook item's ttl to the effective primary number so AFTER_SET handlers
-			// and sync replication observe a number, never the per-store object.
-			hookTtl = primaryTtlEffective;
+			// observe a number, never the per-store object.
+			hookTtl = toPublicTtl(ttls.primary);
 
 			// The tag snapshot must outlive the longest-lived copy of the value across the stores;
 			// otherwise the snapshot could expire while a copy is still cached, and a later
 			// invalidation would no longer be able to mark that copy as stale.
-			const tagTtl = this.maxStoreTtl(
-				primaryTtlEffective,
-				secondaryTtlEffective,
-			);
-			const promises = [];
-			promises.push(
-				this._primary.set(item.key, item.value, primaryTtlEffective),
-			);
-			if (this._secondary) {
-				promises.push(
-					this._secondary.set(item.key, item.value, secondaryTtlEffective),
-				);
-			}
-
-			if (nonBlocking) {
-				result = await Promise.race(promises);
-				// Catch any rejected promises to avoid unhandled rejections
-				for (const promise of promises) {
-					promise.catch((error) => {
-						this.emit(CacheableEvents.ERROR, error);
-					});
-				}
+			const tagTtl = Math.max(ttls.primary, ttls.secondary ?? 0);
+			expired = tagTtl <= 0;
+			if (expired) {
+				result = await this.deleteInternal(item.key, nonBlocking, true);
 			} else {
-				const results = await Promise.all(promises);
-				result = results[0];
+				promises.push(
+					this.writeStore(this._primary, item.key, item.value, ttls.primary),
+				);
+				if (this._secondary) {
+					promises.push(
+						this.writeStore(
+							this._secondary,
+							item.key,
+							item.value,
+							ttls.secondary as number,
+						),
+					);
+				}
+
+				if (nonBlocking) {
+					result = await Promise.race(promises);
+					// Catch any rejected promises to avoid unhandled rejections
+					for (const promise of promises) {
+						promise.catch((error) => {
+							this.emit(CacheableEvents.ERROR, error);
+						});
+					}
+				} else {
+					[result] = await Promise.all(promises);
+					releaseBackfills();
+				}
 			}
 
-			if (this._tags.enabled) {
+			if (this._tags.enabled && !expired) {
 				if (item.tags && item.tags.length > 0) {
 					await this._tags.setKeyTags(item.key, item.tags, {
-						ttl: tagTtl,
+						ttl: toKeyvTtl(tagTtl, this._tags.store),
 						nonBlocking,
 					});
 				} else {
@@ -951,19 +960,16 @@ export class Cacheable extends Hookified {
 			await this.hook(CacheableHooks.AFTER_SET, item);
 
 			// Publish to sync if enabled
-			if (this._sync && result) {
-				await this._sync.publish(CacheableSyncEvents.SET, {
-					cacheId: this._cacheId,
-					key: item.key,
-					value: item.value,
-					ttl: primaryTtlEffective,
-				});
+			if (this._sync && result && !expired) {
+				await this.publishWrite(item.key, item.value, ttls.primary);
 			}
 		} catch (error: unknown) {
 			this.emit(CacheableEvents.ERROR, error);
+		} finally {
+			void Promise.allSettled(promises).then(releaseBackfills);
 		}
 
-		if (this.stats.enabled) {
+		if (this.stats.enabled && !expired) {
 			this.stats.incrementKSize(key);
 			this.stats.incrementCount();
 			this.stats.incrementVSize(value);
@@ -976,67 +982,101 @@ export class Cacheable extends Hookified {
 	/**
 	 * Sets the values of the keys. If the secondary store is set then it will also set the values in the secondary store.
 	 * Items can include `tags` to associate the entry with tags for tag-based invalidation.
+	 * The `ttl` of an item has the same rules as in `set()`. If a key is in more than one item, the last item wins.
 	 * @param {CacheableSetItem[]} items The items to set
 	 * @returns {boolean} Whether the values were set
+	 * @throws {TypeError} If the ttl of an item is `NaN`. The stores do not change.
 	 */
 	public async setMany(items: CacheableSetItem[]): Promise<boolean> {
+		// An incorrect ttl must fail before the first change.
+		for (const item of items) {
+			try {
+				this.assertTtl(item.ttl);
+			} catch (error: unknown) {
+				// The `error` event reports a string that is not a time.
+				if (error instanceof TypeError) {
+					throw error;
+				}
+			}
+		}
+
 		const primaryBackfillBarrier = this.cancelPrimaryBackfills(
 			items.map((item) => item.key),
 		);
 		let result = false;
+		let writes: StoreWrite[] = [];
+		const releaseBackfills = this.holdPrimaryBackfills(
+			items.map((item) => item.key),
+		);
+		let secondaryPromise: Promise<void> | undefined;
 		try {
 			await primaryBackfillBarrier;
 			await this.hook(CacheableHooks.BEFORE_SET_MANY, items);
-			result = await this.setManyKeyv(this._primary, items, "primary");
+			// Resolve each ttl before the first change. The last item for a key wins.
+			const lastWrites = new Map<string, StoreWrite>();
+			for (const item of items) {
+				const ttls = this.resolveTtls("ttl" in item ? item.ttl : omittedTtl);
+				lastWrites.set(item.key, { item, ...ttls });
+			}
+
+			const isExpired = (write: StoreWrite) =>
+				Math.max(write.primary, write.secondary ?? 0) <= 0;
+			const allWrites = [...lastWrites.values()];
+			const expiredKeys = allWrites
+				.filter((write) => isExpired(write))
+				.map((write) => write.item.key);
+			writes = allWrites.filter((write) => !isExpired(write));
+			await this.writeManyStore(this._primary, writes, "primary");
 			if (this._secondary) {
+				secondaryPromise = this.writeManyStore(
+					this._secondary,
+					writes,
+					"secondary",
+				);
 				if (this._nonBlocking) {
 					// Catch any errors to avoid unhandled promise rejections
-					const secondaryPromise = this.setManyKeyv(
-						this._secondary,
-						items,
-						"secondary",
-					);
 					/* v8 ignore next -- @preserve */
 					secondaryPromise.catch((error) => {
 						/* v8 ignore next -- @preserve */
 						this.emit(CacheableEvents.ERROR, error);
 					});
 				} else {
-					await this.setManyKeyv(this._secondary, items, "secondary");
+					await secondaryPromise;
+					releaseBackfills();
 				}
 			}
 
+			result = true;
+			if (expiredKeys.length > 0) {
+				result = await this.deleteManyInternal(
+					expiredKeys,
+					this._nonBlocking,
+					true,
+				);
+			}
+
 			if (this._tags.enabled) {
-				await this.setManyKeyTags(items);
+				await this.setManyKeyTags(writes);
 			}
 
 			await this.hook(CacheableHooks.AFTER_SET_MANY, items);
 
-			// Publish to sync if enabled
-			if (this._sync && result) {
-				const maxTtlMs = shorthandToMilliseconds(this._maxTtl);
-				for (const item of items) {
-					await this._sync.publish(CacheableSyncEvents.SET, {
-						cacheId: this._cacheId,
-						key: item.key,
-						value: item.value,
-						// Replicate the effective primary ttl actually written (cascade + maxTtl),
-						// not just the explicit per-store field, so subscribers stay in sync.
-						ttl: this.resolveStoreTtl(
-							item.ttl,
-							this._primary.ttl,
-							"primary",
-							maxTtlMs,
-						),
-					});
+			// Publish to sync if enabled. The deletion published the other keys.
+			if (this._sync) {
+				for (const { item, primary } of writes) {
+					// Replicate the effective primary ttl actually written (cascade + maxTtl),
+					// not just the explicit per-store field, so subscribers stay in sync.
+					await this.publishWrite(item.key, item.value, primary);
 				}
 			}
 		} catch (error: unknown) {
 			this.emit(CacheableEvents.ERROR, error);
+		} finally {
+			void Promise.allSettled([secondaryPromise]).then(releaseBackfills);
 		}
 
 		if (this.stats.enabled) {
-			for (const item of items) {
+			for (const { item } of writes) {
 				this.stats.incrementKSize(item.key);
 				this.stats.incrementCount();
 				this.stats.incrementVSize(item.value);
@@ -1127,41 +1167,60 @@ export class Cacheable extends Hookified {
 		return this.deleteInternal(key, this.nonBlocking);
 	}
 
+	/**
+	 * Deletes a key from each store.
+	 * @param {string} key The key to delete
+	 * @param {boolean} nonBlocking Whether to continue before each store is ready
+	 * @param {boolean} [expiredWrite] Whether a write with a ttl of zero or less causes the deletion. A key
+	 * that is not in the primary store is then a success, and the other instances must also delete the key.
+	 * @returns {Promise<boolean>} Whether the key was deleted
+	 */
 	private async deleteInternal(
 		key: string,
 		nonBlocking: boolean,
+		expiredWrite = false,
 	): Promise<boolean> {
 		const primaryBackfillBarrier = this.cancelPrimaryBackfills([key]);
-		await primaryBackfillBarrier;
+		const releaseBackfills = this.holdPrimaryBackfills([key]);
 		let result = false;
-		const promises = [];
-		if (this.stats.enabled) {
-			// Use the raw entry, because a cached value can be falsy or undefined.
-			const statResult = await getStoreRaw<unknown>(this._primary, key);
-			if (statResult !== undefined) {
-				this.stats.decreaseKSize(key);
-				this.stats.decreaseVSize(statResult.value);
-				this.stats.decreaseCount();
-				this.stats.incrementDeletes();
+		const promises: Array<Promise<boolean>> = [];
+		try {
+			await primaryBackfillBarrier;
+			if (this.stats.enabled) {
+				// Use the raw entry, because a cached value can be falsy or undefined.
+				const statResult = await getStoreRaw<unknown>(this._primary, key);
+				if (statResult !== undefined) {
+					this.stats.decreaseKSize(key);
+					this.stats.decreaseVSize(statResult.value);
+					this.stats.decreaseCount();
+					this.stats.incrementDeletes();
+				}
 			}
+
+			promises.push(this._primary.delete(key));
+			if (this._secondary) {
+				promises.push(this._secondary.delete(key));
+			}
+
+			if (nonBlocking) {
+				result = await Promise.race(promises);
+				// Catch any rejected promises to avoid unhandled rejections
+				for (const promise of promises) {
+					promise.catch((error) => {
+						this.emit(CacheableEvents.ERROR, error);
+					});
+				}
+			} else {
+				const resultAll = await Promise.all(promises);
+				result = resultAll[0];
+				releaseBackfills();
+			}
+		} finally {
+			void Promise.allSettled(promises).then(releaseBackfills);
 		}
 
-		promises.push(this._primary.delete(key));
-		if (this._secondary) {
-			promises.push(this._secondary.delete(key));
-		}
-
-		if (nonBlocking) {
-			result = await Promise.race(promises);
-			// Catch any rejected promises to avoid unhandled rejections
-			for (const promise of promises) {
-				promise.catch((error) => {
-					this.emit(CacheableEvents.ERROR, error);
-				});
-			}
-		} else {
-			const resultAll = await Promise.all(promises);
-			result = resultAll[0];
+		if (expiredWrite && !result) {
+			result = !(await this._primary.has(key));
 		}
 
 		if (this._tags.enabled) {
@@ -1191,38 +1250,51 @@ export class Cacheable extends Hookified {
 	private async deleteManyInternal(
 		keys: string[],
 		nonBlocking: boolean,
+		expiredWrite = false,
 	): Promise<boolean> {
 		const primaryBackfillBarrier = this.cancelPrimaryBackfills(keys);
-		await primaryBackfillBarrier;
-		if (this.stats.enabled) {
-			// Use the raw entries, because a cached value can be undefined.
-			const statResults = await getStoreManyRaw<unknown>(this._primary, keys);
-			for (const [index, key] of keys.entries()) {
-				// Skip a key that is not in the cache. Size only the value of this key.
-				const statResult = statResults[index];
-				if (statResult === undefined) {
-					continue;
+		const releaseBackfills = this.holdPrimaryBackfills(keys);
+		let secondaryPromise: Promise<boolean[]> | undefined;
+		let result: boolean;
+		try {
+			await primaryBackfillBarrier;
+			if (this.stats.enabled) {
+				// Use the raw entries, because a cached value can be undefined.
+				const statResults = await getStoreManyRaw<unknown>(this._primary, keys);
+				for (const [index, key] of keys.entries()) {
+					// Skip a key that is not in the cache. Size only the value of this key.
+					const statResult = statResults[index];
+					if (statResult === undefined) {
+						continue;
+					}
+
+					this.stats.decreaseKSize(key);
+					this.stats.decreaseVSize(statResult.value);
+					this.stats.decreaseCount();
+					this.stats.incrementDeletes();
 				}
-
-				this.stats.decreaseKSize(key);
-				this.stats.decreaseVSize(statResult.value);
-				this.stats.decreaseCount();
-				this.stats.incrementDeletes();
 			}
-		}
 
-		// The result is `true` only if the primary store gives `true` for each key.
-		const results = await this._primary.deleteMany(keys);
-		const result = results.every(Boolean);
-		if (this._secondary) {
+			// The result is `true` only if the primary store gives `true` for each key.
+			const results = await this._primary.deleteMany(keys);
+			result = results.every(Boolean);
+			secondaryPromise = this._secondary?.deleteMany(keys);
 			if (nonBlocking) {
 				// Catch any errors to avoid unhandled promise rejections
-				this._secondary.deleteMany(keys).catch((error) => {
+				secondaryPromise?.catch((error) => {
 					this.emit(CacheableEvents.ERROR, error);
 				});
 			} else {
-				await this._secondary.deleteMany(keys);
+				await secondaryPromise;
+				releaseBackfills();
 			}
+		} finally {
+			void Promise.allSettled([secondaryPromise]).then(releaseBackfills);
+		}
+
+		if (expiredWrite && !result) {
+			const present = await this._primary.hasMany(keys);
+			result = !present.some(Boolean);
 		}
 
 		if (this._tags.enabled) {
@@ -1291,6 +1363,7 @@ export class Cacheable extends Hookified {
 		function_: (...arguments_: Arguments) => T,
 		options?: WrapFunctionOptions,
 	): (...arguments_: Arguments) => T {
+		const hasTtl = Boolean(options && "ttl" in options);
 		// Create an adapter that converts Cacheable to CacheInstance
 		const cacheAdapter: CacheInstance = {
 			get: async (key: string) => this.get(key),
@@ -1300,9 +1373,9 @@ export class Cacheable extends Hookified {
 			set: async (
 				key: string,
 				value: unknown,
-				ttl?: number | string | PerStoreTtl,
+				ttl?: CacheableTtl | PerStoreTtl,
 			) => {
-				await this.set(key, value, { ttl });
+				await this.set(key, value, hasTtl ? { ttl } : {});
 			},
 			/* v8 ignore next -- @preserve */
 			on: (event: string, listener: (...args: unknown[]) => void) => {
@@ -1313,7 +1386,9 @@ export class Cacheable extends Hookified {
 		};
 
 		const wrapOptions = {
-			ttl: options?.ttl ?? this._ttl,
+			ttl: (hasTtl
+				? (options?.ttl ?? undefined)
+				: this._ttl) as GetOrSetOptions["ttl"],
 			keyPrefix: options?.keyPrefix,
 			createKey: options?.createKey,
 			cacheErrors: options?.cacheErrors,
@@ -1340,6 +1415,7 @@ export class Cacheable extends Hookified {
 		function_: () => Promise<T>,
 		options?: GetOrSetFunctionOptions,
 	): Promise<T | undefined> {
+		const hasTtl = Boolean(options && "ttl" in options);
 		// Create an adapter that converts Cacheable to CacheInstance
 		const getOptions =
 			options?.nonBlocking === undefined
@@ -1352,9 +1428,10 @@ export class Cacheable extends Hookified {
 			set: async (
 				key: string,
 				value: unknown,
-				ttl?: number | string | PerStoreTtl,
+				ttl?: CacheableTtl | PerStoreTtl,
 			) => {
-				await this.set(key, value, { ttl, tags: options?.tags });
+				const tags = options?.tags;
+				await this.set(key, value, hasTtl ? { ttl, tags } : { tags });
 			},
 			/* v8 ignore next -- @preserve */
 			on: (event: string, listener: (...args: unknown[]) => void) => {
@@ -1367,7 +1444,9 @@ export class Cacheable extends Hookified {
 		const getOrSetOptions: GetOrSetOptions = {
 			cache: cacheAdapter,
 			cacheId: this._cacheId,
-			ttl: options?.ttl ?? this._ttl,
+			ttl: (hasTtl
+				? (options?.ttl ?? undefined)
+				: this._ttl) as GetOrSetOptions["ttl"],
 			cacheErrors: options?.cacheErrors,
 			throwErrors: options?.throwErrors,
 			nonBlocking: options?.nonBlocking,
@@ -1407,64 +1486,95 @@ export class Cacheable extends Hookified {
 		return hashSync(object, { algorithm });
 	}
 
-	private async setManyKeyv(
+	/**
+	 * Writes a value to one store. A ttl of zero or less deletes the key.
+	 */
+	private async writeStore(
 		keyv: Keyv,
-		items: CacheableSetItem[],
-		store: "primary" | "secondary",
+		key: string,
+		value: unknown,
+		ttl: number,
 	): Promise<boolean> {
-		const maxTtlMs = shorthandToMilliseconds(this._maxTtl);
-		const entries: KeyvEntry[] = [];
-		for (const item of items) {
-			const finalTtl = this.resolveStoreTtl(
-				item.ttl,
-				keyv.ttl,
-				store,
-				maxTtlMs,
-			);
-			entries.push({ key: item.key, value: item.value, ttl: finalTtl });
+		if (ttl <= 0) {
+			await keyv.delete(key);
+			return true;
 		}
 
-		await keyv.setMany(entries);
+		return keyv.set(key, value, toKeyvTtl(ttl, keyv));
+	}
 
-		return true;
+	/**
+	 * Writes many values to one store. A ttl of zero or less deletes the key.
+	 */
+	private async writeManyStore(
+		keyv: Keyv,
+		writes: StoreWrite[],
+		store: "primary" | "secondary",
+	): Promise<void> {
+		const entries: KeyvEntry[] = [];
+		const expiredKeys: string[] = [];
+		for (const write of writes) {
+			const { key, value } = write.item;
+			const ttl = write[store] as number;
+			if (ttl <= 0) {
+				expiredKeys.push(key);
+			} else {
+				entries.push({ key, value, ttl: toKeyvTtl(ttl, keyv) });
+			}
+		}
+
+		if (entries.length > 0) {
+			await keyv.setMany(entries);
+		}
+
+		if (expiredKeys.length > 0) {
+			await keyv.deleteMany(expiredKeys);
+		}
+	}
+
+	/**
+	 * Sends a write to the other instances. If the ttl deletes the primary value, the other instances
+	 * delete the key.
+	 */
+	private async publishWrite(
+		key: string,
+		value: unknown,
+		ttl: number,
+	): Promise<void> {
+		if (ttl <= 0) {
+			await this._sync?.publish(CacheableSyncEvents.DELETE, {
+				cacheId: this._cacheId,
+				key,
+			});
+			return;
+		}
+
+		await this._sync?.publish(CacheableSyncEvents.SET, {
+			cacheId: this._cacheId,
+			key,
+			value,
+			ttl: toPublicTtl(ttl),
+		});
 	}
 
 	/**
 	 * Writes tag snapshots for `setMany` items that carry tags and removes any previous snapshots
 	 * for items that do not.
 	 */
-	private async setManyKeyTags(items: CacheableSetItem[]): Promise<void> {
-		const maxTtlMs = shorthandToMilliseconds(this._maxTtl);
+	private async setManyKeyTags(writes: StoreWrite[]): Promise<void> {
 		const promises = [];
 		const untaggedKeys: string[] = [];
-		for (const item of items) {
+		for (const { item, primary, secondary } of writes) {
 			if (!item.tags || item.tags.length === 0) {
 				untaggedKeys.push(item.key);
 				continue;
 			}
 
 			// The tag snapshot must outlive the longest-lived copy of the value across the stores,
-			// so it uses the maximum of each store's resolved ttl (matching `set`). Per-store ttl
-			// objects are honored independently.
-			const primaryTtl = this.resolveStoreTtl(
-				item.ttl,
-				this._primary.ttl,
-				"primary",
-				maxTtlMs,
-			);
-			const secondaryTtl = this._secondary
-				? this.resolveStoreTtl(
-						item.ttl,
-						this._secondary.ttl,
-						"secondary",
-						maxTtlMs,
-					)
-				: undefined;
-			const ttl = this.maxStoreTtl(primaryTtl, secondaryTtl);
-
+			// so it uses the maximum ttl of the stores (matching `set`).
 			promises.push(
 				this._tags.setKeyTags(item.key, item.tags, {
-					ttl,
+					ttl: toKeyvTtl(Math.max(primary, secondary ?? 0), this._tags.store),
 					nonBlocking: this._nonBlocking,
 				}),
 			);
@@ -1480,6 +1590,7 @@ export class Cacheable extends Hookified {
 
 		await Promise.all(promises);
 	}
+
 	private createPrimaryBackfill(key: string): PrimaryBackfillController {
 		let resolveDone!: () => void;
 		const done = new Promise<void>((resolve) => {
@@ -1487,7 +1598,7 @@ export class Cacheable extends Hookified {
 		});
 		const controller: PrimaryBackfillController = {
 			key,
-			cancelled: false,
+			cancelled: this._primaryBackfillHolds.has(key),
 			phase: "pending",
 			done,
 			resolveDone,
@@ -1521,6 +1632,37 @@ export class Cacheable extends Hookified {
 		}
 	}
 
+	/**
+	 * Prevents new primary backfills for the keys while a write or a deletion of the keys is not
+	 * complete. During this time the secondary store can give an old value, and a copy of that value
+	 * must not go into the primary store.
+	 * @param {string[]} keys The keys to hold
+	 * @returns {() => void} Releases the keys. A second call has no effect.
+	 */
+	private holdPrimaryBackfills(keys: string[]): () => void {
+		// Only a secondary store causes primary backfills.
+		const heldKeys = new Set(this._secondary ? keys : []);
+		for (const key of heldKeys) {
+			this._primaryBackfillHolds.set(
+				key,
+				(this._primaryBackfillHolds.get(key) ?? 0) + 1,
+			);
+		}
+
+		return () => {
+			for (const key of heldKeys) {
+				const holds = (this._primaryBackfillHolds.get(key) as number) - 1;
+				if (holds > 0) {
+					this._primaryBackfillHolds.set(key, holds);
+				} else {
+					this._primaryBackfillHolds.delete(key);
+				}
+			}
+
+			heldKeys.clear();
+		};
+	}
+
 	private cancelPrimaryBackfills(keys: string[]): Promise<void> {
 		const writing: Promise<void>[] = [];
 		for (const key of new Set(keys)) {
@@ -1542,36 +1684,63 @@ export class Cacheable extends Hookified {
 		return Promise.all(writing).then(() => undefined);
 	}
 
-	private startPrimaryBackfill(
+	/**
+	 * Copies a secondary value to the primary store. A `set()` or a deletion of the key cancels the copy.
+	 * @returns {Promise<void>} Resolves when the copy is complete or cancelled. An error rejects.
+	 */
+	private async runPrimaryBackfill(
 		controller: PrimaryBackfillController,
 		primary: Keyv,
 		setItem: CacheableSecondarySetsPrimaryItem,
-	): void {
+	): Promise<void> {
 		if (controller.cancelled || controller.phase === "done") {
 			this.finishPrimaryBackfill(controller);
 			return;
 		}
 
 		controller.phase = "hook";
-		void (async () => {
-			try {
-				await this.hook(CacheableHooks.BEFORE_SECONDARY_SETS_PRIMARY, setItem);
-				if (controller.cancelled) {
-					return;
-				}
-
-				controller.phase = "writing";
-				await primary.set(
-					setItem.key,
-					setItem.value,
-					resolvePerStoreTtl(setItem.ttl).primary,
-				);
-			} catch (error: unknown) {
-				this.emit(CacheableEvents.ERROR, error);
-			} finally {
-				this.finishPrimaryBackfill(controller);
+		try {
+			await this.hook(CacheableHooks.BEFORE_SECONDARY_SETS_PRIMARY, setItem);
+			if (controller.cancelled) {
+				return;
 			}
-		})();
+
+			controller.phase = "writing";
+			await this.writeStore(
+				primary,
+				setItem.key,
+				setItem.value,
+				this.resolveStoreTtl(setItem.ttl, primary, "primary"),
+			);
+		} finally {
+			this.finishPrimaryBackfill(controller);
+		}
+	}
+
+	private startPrimaryBackfill(
+		controller: PrimaryBackfillController,
+		primary: Keyv,
+		setItem: CacheableSecondarySetsPrimaryItem,
+	): void {
+		this.runPrimaryBackfill(controller, primary, setItem).catch(
+			(error: unknown) => {
+				this.emit(CacheableEvents.ERROR, error);
+			},
+		);
+	}
+
+	/**
+	 * Gives the ttl for the copy of a secondary value in the primary store: the shorter of the default
+	 * ttl and the time that the secondary value has left.
+	 * @param expires - The expiration time of the secondary value
+	 * @returns The ttl in milliseconds. Zero or less means that the secondary value expired after the read.
+	 */
+	private getBackfillTtl(expires: number | null | undefined): number {
+		const remaining =
+			expires === undefined || expires === null
+				? Number.POSITIVE_INFINITY
+				: expires - Date.now();
+		return Math.min(this.resolveDefaultTtl(this._primary), remaining);
 	}
 
 	/**
@@ -1592,7 +1761,15 @@ export class Cacheable extends Hookified {
 		  }
 		| undefined
 	> {
-		const secondaryResult = await getStoreRaw<T>(secondary, key);
+		const controller = this.createPrimaryBackfill(key);
+		let secondaryResult: StoredDataRaw<T>;
+		try {
+			secondaryResult = await getStoreRaw<T>(secondary, key);
+		} catch (error: unknown) {
+			this.discardPrimaryBackfill(controller);
+			throw error;
+		}
+
 		if (secondaryResult && secondaryResult.value !== undefined) {
 			// Emit cache hit for secondary store
 			this.emit(CacheableEvents.CACHE_HIT, {
@@ -1600,19 +1777,13 @@ export class Cacheable extends Hookified {
 				value: secondaryResult.value,
 				store: "secondary",
 			});
-			const cascadeTtl = getCascadingTtl(this._ttl, this._primary.ttl);
-			const expires = secondaryResult.expires ?? undefined;
-			const ttl = calculateTtlFromExpiration(cascadeTtl, expires);
+			const ttl = toPublicTtl(this.getBackfillTtl(secondaryResult.expires));
 			const setItem = { key, value: secondaryResult.value, ttl };
-			await this.hook(CacheableHooks.BEFORE_SECONDARY_SETS_PRIMARY, setItem);
-			await primary.set(
-				setItem.key,
-				setItem.value,
-				resolvePerStoreTtl(setItem.ttl).primary,
-			);
+			await this.runPrimaryBackfill(controller, primary, setItem);
 
 			return { result: secondaryResult, ttl };
 		} else {
+			this.discardPrimaryBackfill(controller);
 			// Emit cache miss for secondary store
 			this.emit(CacheableEvents.CACHE_MISS, { key, store: "secondary" });
 			return undefined;
@@ -1655,9 +1826,7 @@ export class Cacheable extends Hookified {
 				value: secondaryResult.value,
 				store: "secondary",
 			});
-			const cascadeTtl = getCascadingTtl(this._ttl, this._primary.ttl);
-			const expires = secondaryResult.expires ?? undefined;
-			const ttl = calculateTtlFromExpiration(cascadeTtl, expires);
+			const ttl = toPublicTtl(this.getBackfillTtl(secondaryResult.expires));
 			const setItem = { key, value: secondaryResult.value, ttl };
 			const backfill = () => {
 				this.startPrimaryBackfill(controller, primary, setItem);
@@ -1688,21 +1857,31 @@ export class Cacheable extends Hookified {
 		keys: string[],
 		result: Array<StoredDataRaw<T>>,
 	): Promise<void> {
-		const missingKeys = [];
-		for (const [i, key] of keys.entries()) {
-			if (!result[i]) {
-				missingKeys.push(key);
+		const missingItems: Array<{
+			index: number;
+			key: string;
+			controller: PrimaryBackfillController;
+		}> = [];
+		for (const [index, key] of keys.entries()) {
+			if (!result[index]) {
+				missingItems.push({
+					index,
+					key,
+					controller: this.createPrimaryBackfill(key),
+				});
 			}
 		}
 
-		const secondaryResults = await getStoreManyRaw<T>(secondary, missingKeys);
-
-		let secondaryIndex = 0;
-		for await (const [i, key] of keys.entries()) {
-			if (!result[i]) {
+		try {
+			const secondaryResults = await getStoreManyRaw<T>(
+				secondary,
+				missingItems.map((item) => item.key),
+			);
+			for (const [secondaryIndex, item] of missingItems.entries()) {
+				const { index, key, controller } = item;
 				const secondaryResult = secondaryResults[secondaryIndex];
 				if (secondaryResult && secondaryResult.value !== undefined) {
-					result[i] = secondaryResult;
+					result[index] = secondaryResult;
 					// Emit cache hit for secondary store
 					this.emit(CacheableEvents.CACHE_HIT, {
 						key,
@@ -1710,28 +1889,9 @@ export class Cacheable extends Hookified {
 						store: "secondary",
 					});
 
-					const cascadeTtl = getCascadingTtl(this._ttl, this._primary.ttl);
-
-					let { expires } = secondaryResult;
-
-					/* v8 ignore next -- @preserve */
-					if (expires === null) {
-						expires = undefined;
-					}
-
-					const ttl = calculateTtlFromExpiration(cascadeTtl, expires);
-
+					const ttl = toPublicTtl(this.getBackfillTtl(secondaryResult.expires));
 					const setItem = { key, value: secondaryResult.value, ttl };
-
-					await this.hook(
-						CacheableHooks.BEFORE_SECONDARY_SETS_PRIMARY,
-						setItem,
-					);
-					await primary.set(
-						setItem.key,
-						setItem.value,
-						resolvePerStoreTtl(setItem.ttl).primary,
-					);
+					await this.runPrimaryBackfill(controller, primary, setItem);
 				} else {
 					// Emit cache miss for secondary store
 					this.emit(CacheableEvents.CACHE_MISS, {
@@ -1739,7 +1899,10 @@ export class Cacheable extends Hookified {
 						store: "secondary",
 					});
 				}
-				secondaryIndex++;
+			}
+		} finally {
+			for (const { controller } of missingItems) {
+				this.discardPrimaryBackfill(controller);
 			}
 		}
 	}
@@ -1808,9 +1971,7 @@ export class Cacheable extends Hookified {
 					store: "secondary",
 				});
 
-				const cascadeTtl = getCascadingTtl(this._ttl, this._primary.ttl);
-				const expires = secondaryResult.expires ?? undefined;
-				const ttl = calculateTtlFromExpiration(cascadeTtl, expires);
+				const ttl = toPublicTtl(this.getBackfillTtl(secondaryResult.expires));
 				const setItem = { key, value: secondaryResult.value, ttl };
 				const backfill = () => {
 					this.startPrimaryBackfill(controller, primary, setItem);
@@ -1831,95 +1992,93 @@ export class Cacheable extends Hookified {
 		return primaryBackfills;
 	}
 
-	private setTtl(ttl: number | string | undefined): void {
-		if (typeof ttl === "string" || ttl === undefined) {
-			this._ttl = ttl;
-		} else if (ttl > 0) {
-			this._ttl = ttl;
-		} else {
-			this._ttl = undefined;
-		}
-	}
-
-	private setMaxTtl(maxTtl: number | string | undefined): void {
-		if (typeof maxTtl === "string" || maxTtl === undefined) {
-			this._maxTtl = maxTtl;
-		} else if (maxTtl > 0) {
-			this._maxTtl = maxTtl;
-		} else {
-			this._maxTtl = undefined;
-		}
-	}
-
-	private capTtl(
-		ttl: number | undefined,
-		maxTtlMs: number | undefined,
-	): number | undefined {
-		// A negative or NaN ttl is invalid; treat it as "no ttl" (parity with the instance-level
-		// guards in setTtl/setMaxTtl). A ttl of 0 is preserved because it means the entry never
-		// expires.
-		if (ttl !== undefined && (Number.isNaN(ttl) || ttl < 0)) {
-			ttl = undefined;
-		}
-
-		if (maxTtlMs === undefined) {
-			return ttl;
-		}
-
-		if (ttl === undefined) {
-			return maxTtlMs;
-		}
-
-		return Math.min(ttl, maxTtlMs);
-	}
-
 	/**
-	 * Resolves the ttl for a tag snapshot so it outlives the longest-lived copy of the value across
-	 * the stores. With a secondary store the snapshot uses the larger of the two ttls and never
-	 * expires if either copy never expires; with only a primary store it tracks the primary ttl.
-	 * @param primaryTtl - the resolved primary store ttl in milliseconds, or undefined for no expiry
-	 * @param secondaryTtl - the resolved secondary store ttl in milliseconds, or undefined for no expiry
-	 * @returns {number | undefined} The tag snapshot ttl in milliseconds, or undefined for no expiry
+	 * Sets the default ttl. A ttl of zero or less, or `NaN`, does not change the default.
+	 * @param {CacheableTtl} ttl The default ttl
+	 * @returns {CacheableWarning | undefined} The warning for the `warn` event, if the ttl is not correct
 	 */
-	private maxStoreTtl(
-		primaryTtl: number | undefined,
-		secondaryTtl: number | undefined,
-	): number | undefined {
-		if (!this._secondary) {
-			return primaryTtl;
-		}
-
-		// A ttl of 0 or undefined means that store's copy never expires, so the snapshot must be
-		// immortal too; otherwise it could lapse while an immortal copy is still cached and a later
-		// invalidation could no longer reach it.
-		if (!primaryTtl || !secondaryTtl) {
+	private setTtl(ttl: CacheableTtl): CacheableWarning | undefined {
+		if (ttl === undefined || ttl === null || ttl === Number.POSITIVE_INFINITY) {
+			this._ttl = undefined;
 			return undefined;
 		}
 
-		return Math.max(primaryTtl, secondaryTtl);
+		if (isInvalidDefaultTtl(ttl)) {
+			return {
+				message: `The default ttl must be more than zero. The cache ignored the value ${ttl}.`,
+				ttl,
+			};
+		}
+
+		this._ttl = ttl;
+		return undefined;
+	}
+
+	private setMaxTtl(maxTtl: number | string | undefined): void {
+		this._maxTtl =
+			maxTtl === undefined || isInvalidDefaultTtl(maxTtl) ? undefined : maxTtl;
 	}
 
 	/**
-	 * Resolves the effective ttl actually written to one store for a `setMany` item: the per-store
-	 * explicit value (a scalar applies to both stores; a `{ primary, secondary }` object is honored
-	 * per field) cascaded with the store default and instance ttl, then capped by maxTtl.
-	 * @param itemTtl - the item's ttl (number, shorthand string, or per-store object)
-	 * @param storeTtl - the target store's default ttl in milliseconds
-	 * @param store - which store's field to resolve from a per-store object
-	 * @param maxTtlMs - the resolved maxTtl in milliseconds, or undefined for no cap
-	 * @returns {number | undefined} The effective ttl in milliseconds, or undefined for no expiry
+	 * Fails if a ttl from the caller is not correct. A ttl that the caller omitted is correct.
+	 * @param {TtlInput} ttl The ttl from the caller
+	 * @throws {TypeError} If the ttl of a store is `NaN`
+	 */
+	private assertTtl(ttl: TtlInput): void {
+		for (const store of ["primary", "secondary"] as const) {
+			const storeTtl = selectStoreTtl(ttl, store);
+			if (storeTtl !== omittedTtl) {
+				resolveTtl(storeTtl);
+			}
+		}
+	}
+
+	/**
+	 * Gives the ttl of a value when the caller omits it: the default of the store, or the default of
+	 * this instance.
+	 * @param {Keyv} keyv The store
+	 * @returns {number} The ttl in milliseconds, or `Infinity` for no expiration time
+	 */
+	private resolveDefaultTtl(keyv: Keyv): number {
+		const storeTtl = keyv.ttl as number;
+		return storeTtl > 0 ? storeTtl : resolveTtl(this._ttl);
+	}
+
+	/**
+	 * Resolves the ttl of one store: the ttl from the caller, or the default if the caller omits it.
+	 * @param {TtlInput} ttl The ttl from the caller
+	 * @param {Keyv} keyv The store
+	 * @param {"primary" | "secondary"} store The field of a per-store object
+	 * @returns {number} The ttl in milliseconds, or `Infinity` for no expiration time
 	 */
 	private resolveStoreTtl(
-		itemTtl: number | string | PerStoreTtl | undefined,
-		storeTtl: number | undefined,
+		ttl: TtlInput,
+		keyv: Keyv,
 		store: "primary" | "secondary",
-		maxTtlMs: number | undefined,
-	): number | undefined {
-		const explicitTtl = resolvePerStoreTtl(itemTtl)[store];
-		return this.capTtl(
-			getCascadingTtl(this._ttl, storeTtl, explicitTtl),
-			maxTtlMs,
-		);
+	): number {
+		const storeTtl = selectStoreTtl(ttl, store);
+		return storeTtl === omittedTtl
+			? this.resolveDefaultTtl(keyv)
+			: resolveTtl(storeTtl);
+	}
+
+	/**
+	 * Resolves the ttl of each store: the ttl from the caller, or the default if the caller omits it.
+	 * `maxTtl` limits the result.
+	 * @param {TtlInput} ttl The ttl from the caller. A scalar applies to each store.
+	 * @returns {StoreTtls} The ttl of each store. `secondary` is `undefined` without a secondary store.
+	 */
+	private resolveTtls(ttl: TtlInput): StoreTtls {
+		const maxTtl = resolveTtl(this._maxTtl);
+		const resolveStore = (keyv: Keyv, store: "primary" | "secondary") =>
+			Math.min(this.resolveStoreTtl(ttl, keyv, store), maxTtl);
+
+		return {
+			primary: resolveStore(this._primary, "primary"),
+			secondary: this._secondary
+				? resolveStore(this._secondary, "secondary")
+				: undefined,
+		};
 	}
 }
 
@@ -1974,6 +2133,8 @@ export type {
 	CacheableSecondarySetsPrimaryItem,
 	CacheableSetItem,
 	CacheableStore,
+	CacheableTtl,
+	CacheableWarning,
 	GetOptions,
 	GetOrSetFunctionOptions,
 	PerStoreTtl,

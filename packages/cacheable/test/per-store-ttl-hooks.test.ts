@@ -111,22 +111,6 @@ describe("per-store ttl via the BEFORE_SET hook", () => {
 		expect(await secondary.get("key")).toEqual("value");
 	});
 
-	test("a hook setting a negative ttl is treated as no ttl", {
-		timeout: 2000,
-	}, async () => {
-		const primary = new Keyv();
-		const secondary = new Keyv();
-		const cacheable = new Cacheable({ primary, secondary });
-		cacheable.onHook(CacheableHooks.BEFORE_SET, (item) => {
-			item.ttl = -5;
-		});
-		await cacheable.set("key", "value");
-		await sleep(50);
-		// The invalid negative ttl is treated as no ttl rather than expiring immediately
-		expect(await primary.get("key")).toEqual("value");
-		expect(await secondary.get("key")).toEqual("value");
-	});
-
 	test("a scalar applies to both stores", { timeout: 2000 }, async () => {
 		const primary = new Keyv();
 		const secondary = new Keyv();
@@ -223,15 +207,15 @@ describe("per-store ttl via the BEFORE_SET hook", () => {
 		expect(await cacheable.get("key")).toBeUndefined();
 	});
 
-	test("keeps the tag snapshot immortal when a per-store ttl is 0", {
+	test("keeps the tag snapshot immortal when a per-store ttl is null", {
 		timeout: 2000,
 	}, async () => {
-		// ttl 0 means the copy never expires, so the snapshot must stay immortal too.
+		// ttl null means the copy never expires, so the snapshot must stay immortal too.
 		const primary = new Keyv();
 		const secondary = new Keyv();
 		const cacheable = new Cacheable({ primary, secondary, tags: true });
 		cacheable.onHook(CacheableHooks.BEFORE_SET, (item) => {
-			item.ttl = { primary: 0, secondary: 100 }; // primary immortal, secondary 100ms
+			item.ttl = { primary: null, secondary: 100 }; // primary immortal, secondary 100ms
 		});
 		await cacheable.set("key", "value", { tags: ["t1"] });
 		await sleep(150);

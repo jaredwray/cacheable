@@ -35,6 +35,7 @@
 * [TTL Propagation and Storage Tiering](#ttl-propagation-and-storage-tiering)
 * [Per-Store TTL per Operation](#per-store-ttl-per-operation)
 * [Shorthand for Time to Live (ttl)](#shorthand-for-time-to-live-ttl)
+* [Default ttl and ttl on a Write](#default-ttl-and-ttl-on-a-write)
 * [Maximum Time to Live (maxTtl)](#maximum-time-to-live-maxttl)
 * [Tag Based Invalidation](#tag-based-invalidation)
 * [Iteration on Primary and Secondary Stores](#iteration-on-primary-and-secondary-stores)
@@ -136,7 +137,7 @@ cache.onHook(CacheableHooks.BEFORE_SET, (data) => {
 });
 ```
 
-Each store resolves its TTL independently, taking the first defined value down this list and then capping it with [`maxTtl`](#maximum-time-to-live-maxttl). This is the single source of truth for how *every* TTL (operation, hook, or default) is resolved:
+Each store resolves its TTL independently, taking the first value that is not omitted down this list and then capping it with [`maxTtl`](#maximum-time-to-live-maxttl). This is the single source of truth for how *every* TTL (operation, hook, or default) is resolved:
 
 | Precedence (highest first) | Primary store | Secondary store |
 | --- | --- | --- |
@@ -151,10 +152,10 @@ What happens when you override:
 * **Per-store object** (`{ primary, secondary }`): each field applies to that store independently. A field you leave out falls back to that store's normal resolution — including any per-store `ttl` you passed to the operation.
 * **Scalar** (a number or [shorthand string](#shorthand-for-time-to-live-ttl)): applied to **every** store, discarding any per-store `secondary` you passed to the operation. Use the object form if you want the stores to differ.
 * **Any assignment counts as an override**, even assigning the value `data.ttl` already holds. Leaving `data.ttl` untouched keeps each store on its normal resolution (the default behavior).
-* **`0`, `null`, or `undefined` clears the TTL** → the entry never expires, *ignoring* the cascade (store default and instance `ttl`). This matches the "disable the ttl" behavior in [Shorthand for Time to Live](#shorthand-for-time-to-live-ttl); take care when assigning a possibly-nullable value to `data.ttl`.
+* **`null`, `undefined`, or `Infinity`** gives no expiration time, and the cascade (store default and instance `ttl`) does not apply. **`0` or a negative number** deletes the key. These are the [rules for a write](#default-ttl-and-ttl-on-a-write). Take care when you assign a value to `data.ttl` that can be `undefined`.
 * **An invalid shorthand string aborts the whole write.** Assigning an unparseable string (e.g. `'10 seconds'`) throws; `set` catches it, emits the [`error` event](#hooks-and-events), and returns `false` **without caching** — so a hook typo silently disables caching for that write. Listen on `error` to catch it.
 * **`maxTtl` is re-applied to each store after the hook**, so a hook can never push an entry past the cap.
-* **Tag snapshots** use the longer of the two store TTLs (and never expire while either copy is immortal, including `ttl: 0`) so [tag invalidation](#tag-based-invalidation) can always reach the longest-lived copy.
+* **Tag snapshots** use the longer of the two store TTLs (and never expire while either copy has no expiration time) so [tag invalidation](#tag-based-invalidation) can always reach the longest-lived copy.
 * By the time **`AFTER_SET`** runs (and for [sync replication](#cacheablesync---distributed-updates)), `data.ttl` has been normalized to the effective **primary** TTL as a number; the secondary store's effective TTL is not exposed on the item. **`AFTER_SET_MANY` differs:** `setMany` does not mutate the items you passed, so a handler there still sees each `item.ttl` exactly as set (a per-store object stays an object).
 
 > **TypeScript:** `onHook(CacheableHooks.BEFORE_SET, (data) => …)` types `data` automatically — no annotation needed, and an invalid `data.ttl` shape is a compile error. Payload types are exported too (`CacheableHookItem`, `CacheableSetItem`).
@@ -191,6 +192,7 @@ This is called when the secondary store sets the value in the primary store. Thi
 The following events are provided:
 
 - `error`: Emitted when an error occurs.
+- `warn`: Emitted when the instance ignores an incorrect [default `ttl`](#default-ttl-and-ttl-on-a-write).
 - `cache:hit`: Emitted when a cache hit occurs.
 - `cache:miss`: Emitted when a cache miss occurs.
 
@@ -269,7 +271,7 @@ Cacheable TTL propagation is a feature that allows you to set a time to live (TT
 ttl = set at the function ?? storage adapter ttl ?? cacheable ttl
 ```
 
-This means that if you set a TTL at the function level it will override the storage adapter TTL and the cacheable TTL. If you do not set a TTL at the function level it will use the storage adapter TTL and then the cacheable TTL. If you do not set a TTL at all it will use the default TTL of `undefined` which is disabled.
+This means that if you set a TTL at the function level it will override the storage adapter TTL and the cacheable TTL. If you do not set a TTL at the function level it will use the storage adapter TTL and then the cacheable TTL. If you do not set a TTL at all it will use the default TTL of `undefined` which is disabled. An explicit `undefined` or `null` is a TTL at the function level. It gives no expiration time.
 
 # Per-Store TTL per Operation
 
@@ -286,7 +288,7 @@ const cache = new Cacheable({ secondary });
 await cache.set('key', 'value', { ttl: { primary: '10s', secondary: '5m' } });
 ```
 
-Any field you leave out falls back to that store's own default TTL resolution (storage adapter TTL, then the cacheable instance TTL). For example, only overriding the primary store leaves the secondary on its default:
+Any field you leave out falls back to that store's own default TTL resolution (storage adapter TTL, then the cacheable instance TTL). A field that is `undefined` or `null` gives no expiration time in that store. For example, only overriding the primary store leaves the secondary on its default:
 
 ```javascript
 const secondary = new Keyv({ store: new KeyvRedis('redis://user:pass@localhost:6379'), ttl: '1h' });
@@ -326,25 +328,54 @@ const cache = new Cacheable({ ttl: '15m' }); //sets the default ttl to 15 minute
 cache.set('key', 'value', '1h'); //sets the ttl to 1 hour (3600000 ms) and overrides the default
 ```
 
-if you want to disable the `ttl` you can set it to `0` or `undefined`:
+## Default ttl and ttl on a Write
+
+The same value has a different result as a default `ttl` and as the `ttl` of a write:
+
+| Input | Default `ttl` | `ttl` on a write |
+|---|---|---|
+| Omitted | No default | Uses the default of the store, and then the default of the instance |
+| Positive number or time string | Sets the default | Stores the value for that time |
+| `0`, `'0s'`, or a negative number | Keeps the current default and emits `warn` | Deletes the key from each store |
+| `undefined`, `null`, or `Infinity` | Clears the default | Stores the value with no expiration time |
+| `NaN` | Keeps the current default and emits `warn` | Throws a `TypeError` and does not change the stores |
+
+These rules apply to `set()`, `setMany()`, `wrap()`, and `getOrSet()`, to the `ttl` property of an options object, and to each field of a [per-store object](#per-store-ttl-per-operation):
 
 ```javascript
 import { Cacheable } from 'cacheable';
-const cache = new Cacheable({ ttl: 0 }); //sets the default ttl to 0 which is disabled
-cache.set('key', 'value', 0); //sets the ttl to 0 which is disabled
+const cache = new Cacheable({ ttl: '1h' });
+await cache.set('key', 'value'); // gets the default ttl of 1 hour
+await cache.set('key', 'value', '5m'); // expires in 5 minutes
+await cache.set('key', 'value', null); // does not expire
+await cache.set('key', 'value', 0); // deletes the key
+await cache.set('key', 'value', { ttl: { primary: 0, secondary: '1h' } }); // deletes the key only from the primary store
 ```
 
-If you set the ttl to anything below `0` or `undefined` it will disable the ttl for the cache and the value that returns will be `undefined`. With no ttl set the value will be stored `indefinitely`.
+An omitted `ttl` is different from an explicit `undefined`. Do not send a variable that can be `undefined` if you want the default:
 
 ```javascript
-import { Cacheable } from 'cacheable';
-const cache = new Cacheable({ ttl: 0 }); //sets the default ttl to 0 which is disabled
-console.log(cache.ttl); // undefined
+await cache.set('key', 'value', { ttl: options.ttl }); // does not expire if options.ttl is undefined
+await cache.set('key', 'value', options.ttl === undefined ? {} : { ttl: options.ttl }); // gets the default if options.ttl is undefined
+```
+
+The limit of [`maxTtl`](#maximum-time-to-live-maxttl) applies to each value, also to a value that you set with `null`.
+
+If the `ttl` is `NaN` in `getOrSet()`, `wrap()`, or a hook, the instance emits `error` and does not store the value.
+
+You can change the default `ttl` after you make the instance. The `warn` event has an object of the form `{ message, ttl }`. If the constructor gets an incorrect `ttl`, the instance emits `warn` after the constructor returns, thus you can add a listener first:
+
+```javascript
+import { Cacheable, CacheableEvents } from 'cacheable';
+const cache = new Cacheable({ ttl: 0 }); // no default ttl, emits warn
+cache.on(CacheableEvents.WARN, ({ message }) => console.warn(message));
 cache.ttl = '1h'; // sets the default ttl to 1 hour (3600000 ms)
+cache.ttl = -1; // keeps the default of 1 hour, emits warn
 console.log(cache.ttl); // '1h'
-cache.ttl = -1; // sets the default ttl to 0 which is disabled
-console.log(cache.ttl); // undefined
+cache.ttl = undefined; // clears the default ttl
 ```
+
+If you make a store with `createKeyv()` or `KeyvCacheableMemory`, use the `ttl` of `Cacheable` or of the Keyv instance for the default. Keyv gives no expiration time to the storage adapter for a value with no expiration time. If the storage adapter has its own default `ttl`, it then uses that default.
 
 ## Retrieving raw cache entries
 
@@ -849,7 +880,7 @@ The following options are available for you to configure `cacheable`:
 * `secondary`: The secondary store for the cache (layer 2) usually a persistent cache by Keyv.
 * `nonBlocking`: If the secondary store is non-blocking. Default is `false`.
 * `stats`: To enable statistics for this instance. Default is `false`.
-* `ttl`: The default time to live for the cache in milliseconds. Default is `undefined` which is disabled.
+* `ttl`: The [default time to live](#default-ttl-and-ttl-on-a-write) for the cache in milliseconds or in the shorthand format. Default is `undefined` which is disabled.
 * `maxTtl`: The maximum time to live for any cache entry. When set, TTLs exceeding this value are capped. Enforced on both primary and secondary stores. Default is `undefined` (no maximum).
 * `namespace`: The namespace for the cache. Default is `undefined`.
 * `cacheId`: A unique identifier for this cache instance. Used for sync filtering. Default is a random string.
@@ -878,8 +909,8 @@ _This does not enable statistics for your layer 2 cache as that is a distributed
 
 # Cacheable - API
 
-* `set(key, value, ttlOrOptions?)`: Sets a value in the cache. The third argument can be a `ttl` or an options object such as `{ ttl: '1h', tags: ['entity:42'] }`.
-* `setMany([{key, value, ttl?, tags?}])`: Sets multiple values in the cache.
+* `set(key, value, ttlOrOptions?)`: Sets a value in the cache. The third argument can be a `ttl` or an options object such as `{ ttl: '1h', tags: ['entity:42'] }`. A `ttl` of zero or less [deletes the key](#default-ttl-and-ttl-on-a-write).
+* `setMany([{key, value, ttl?, tags?}])`: Sets multiple values in the cache. If a key is in more than one item, the last item wins.
 * `get(key)`: Gets a value from the cache.
 * `get(key, { raw: true })`: Gets a raw value from the cache.
 * `getMany([keys])`: Gets multiple values from the cache.
@@ -1067,7 +1098,7 @@ The `Cacheable#getOrSet` method is backed by [@cacheable/utils](https://cacheabl
 
 ```typescript
 export type GetOrSetFunctionOptions = {
-	ttl?: number | string | { primary?: number | string; secondary?: number | string };
+	ttl?: CacheableTtl | { primary?: CacheableTtl; secondary?: CacheableTtl }; // CacheableTtl = number | string | null | undefined
 	tags?: string[];
 	cacheErrors?: boolean;
 	throwErrors?: boolean | 'function' | 'store';
@@ -1132,6 +1163,28 @@ These changes apply to the errors of a store:
 * **`delete()` and `deleteMany()` with `stats`**: With `stats` enabled, `Cacheable` reads the entry before it deletes the key. When this read fails, version 3 emits `error` and continues. In version 2, `delete()` emitted no `error` and `deleteMany()` rejected.
 * **Value that Keyv cannot decode**: For such a value, `has()` returns `false` and `Cacheable` emits `error`. In version 2, `has()` rejected.
 * **`disconnect()`**: When the `disconnect()` of a store fails, `Cacheable` emits `error`. In version 2, `disconnect()` rejected.
+
+Version 3 also changes the [rules for the `ttl`](#default-ttl-and-ttl-on-a-write):
+
+* **`ttl` of `0` or a negative number on a write**: `Cacheable` deletes the key from each store, removes its tags, and sends the deletion to the other instances. In version 2, the value did not expire. To keep a value with no expiration time, use `null`.
+* **Explicit `undefined` or `null` on a write**: The value does not expire. In version 2, it got the default `ttl`. To get the default, omit the argument or the property. This also applies to `setMany()`, `wrap()`, `getOrSet()`, and the fields of a per-store object.
+* **`NaN` on a write**: `set()` and `setMany()` throw a `TypeError`. In version 2, the value did not expire.
+* **Default `ttl` of `0`, a negative number, or `NaN`**: The instance keeps the current default and emits `warn`. In version 2, the setter cleared the default. To clear the default, use `undefined`, `null`, or `Infinity`.
+* **Hooks**: If a `BEFORE_SET` hook sets the `ttl` to `0` or a negative number, `Cacheable` deletes the key. If a `BEFORE_SECONDARY_SETS_PRIMARY` hook does this, the value does not go into the primary store. In version 2, the value did not expire.
+* **`setMany()` with a repeated key**: Only the last item for a key goes to the stores, the tags, the statistics, and the other instances.
+* **`wrap()` and `getOrSet()` with no `ttl`**: Each write uses the default `ttl` of that time. In version 2, they used the default from the time of the call, and that default replaced the default of the store.
+* **Synchronization**: A value with no expiration time gets no expiration time in the other instances. In version 2, it got the default `ttl` of their primary store.
+* **Reads during a write or a deletion**: `Cacheable` does not copy a value from the secondary store to the primary store while a write or a deletion of the same key is not complete. In version 2, such a read could put the old value in the primary store again.
+* **Types**: The new type `CacheableTtl` is `number | string | null | undefined`. The fields of `PerStoreTtl` and the `ttl` of a hook item have this type.
+
+| Version 2 | Version 3 |
+|---|---|
+| `cache.set('key', 'value', 0)` | `cache.set('key', 'value', null)` |
+| `cache.set('key', 'value', { ttl: 0 })` | `cache.set('key', 'value', { ttl: null })` |
+| `cache.set('key', 'value', undefined)` | `cache.set('key', 'value')` |
+| `cache.setMany([{ key, value, ttl: undefined }])` | `cache.setMany([{ key, value }])` |
+| `cache.ttl = 0` | `cache.ttl = undefined` |
+| `new Cacheable({ ttl: 0 })` | `new Cacheable()` |
 
 Refer to the [Keyv v5 to v6 migration guide](https://keyv.org/docs/migration/v5-to-v6/) for the changes in Keyv.
 
