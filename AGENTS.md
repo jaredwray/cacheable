@@ -10,6 +10,7 @@ Cacheable is a caching monorepo providing a comprehensive suite of caching packa
 - `flat-cache` - File-based persistent caching
 - `file-entry-cache` - File metadata cache
 - `@cacheable/memory` - In-memory caching with LRU support
+- `@cacheable/net` - Network caching with `fetch`, HTTP cache support, and cached WHOIS and RDAP lookups
 - `@cacheable/node-cache` - Node-cache replacement
 - `@cacheable/utils` - Shared utilities (hashing, time parsing, memoization)
 
