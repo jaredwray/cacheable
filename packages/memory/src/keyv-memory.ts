@@ -7,7 +7,12 @@ import {
 	type KeyvStorageGetResult,
 	keyvStorageCapability,
 } from "keyv";
-import { CacheableMemory, type CacheableMemoryOptions } from "./index.js";
+import {
+	CacheableMemory,
+	type CacheableMemoryHookItem,
+	type CacheableMemoryOptions,
+} from "./index.js";
+import { isInvalidDefaultTtl } from "./memory-ttl.js";
 
 export type KeyvCacheableMemoryOptions = CacheableMemoryOptions & {
 	namespace?: string;
@@ -18,7 +23,6 @@ export class KeyvCacheableMemory
 	implements KeyvStorageAdapter
 {
 	opts: CacheableMemoryOptions = {
-		ttl: 0,
 		useClone: true,
 		lruSize: 0,
 		checkInterval: 0,
@@ -37,7 +41,7 @@ export class KeyvCacheableMemory
 		this._defaultCache = this.createCache(options);
 		if (options?.namespace) {
 			this._namespace = options.namespace;
-			this._nCache.set(this._namespace, this.createCache(options));
+			this._nCache.set(this._namespace, this.createNamespaceCache(options));
 		}
 	}
 
@@ -82,21 +86,24 @@ export class KeyvCacheableMemory
 	 * @returns {Promise<boolean>} Always `true`
 	 */
 	async set(key: string, value: unknown, expires?: number): Promise<boolean> {
-		this.getStore(this._namespace).set(
-			key,
-			value,
-			expires === undefined ? undefined : { expire: expires },
-		);
+		const store = this.getStore(this._namespace);
+		if (expires === undefined) {
+			store.set(key, value);
+		} else {
+			store.set(key, value, { expire: expires });
+		}
+
 		return true;
 	}
 
 	async setMany<Value>(values: KeyvStorageEntry<Value>[]): Promise<boolean[]> {
 		this.getStore(this._namespace).setMany(
-			values.map(({ key, value, expires }) => ({
-				key,
-				value,
-				ttl: expires === undefined ? undefined : { expire: expires },
-			})),
+			values.map(
+				({ key, value, expires }): CacheableMemoryHookItem =>
+					expires === undefined
+						? { key, value }
+						: { key, value, ttl: { expire: expires } },
+			),
 		);
 		return values.map(() => true);
 	}
@@ -140,7 +147,7 @@ export class KeyvCacheableMemory
 
 		let cache = this._nCache.get(namespace);
 		if (!cache) {
-			cache = this.createCache(this.opts);
+			cache = this.createNamespaceCache(this.opts);
 			this._nCache.set(namespace, cache);
 		}
 
@@ -148,12 +155,29 @@ export class KeyvCacheableMemory
 	}
 
 	/**
-	 * Makes one `CacheableMemory` and sends its `error` event to the listeners of this adapter.
+	 * Makes the `CacheableMemory` of a namespace. The constructor of this adapter gave the options to the
+	 * default cache first, and that cache emits the `warn` event for a `ttl` that is not valid. This
+	 * function removes that `ttl`, thus the adapter does not emit the event again.
+	 */
+	private createNamespaceCache(options: CacheableMemoryOptions) {
+		const { ttl } = options;
+		return this.createCache(
+			ttl !== undefined && ttl !== null && isInvalidDefaultTtl(ttl)
+				? { ...options, ttl: undefined }
+				: options,
+		);
+	}
+
+	/**
+	 * Makes one `CacheableMemory` and sends its `error` and `warn` events to the listeners of this adapter.
 	 */
 	private createCache(options?: CacheableMemoryOptions): CacheableMemory {
 		const cache = new CacheableMemory(options);
 		cache.on("error", (error) => {
 			this.emit("error", error);
+		});
+		cache.on("warn", (warning) => {
+			this.emit("warn", warning);
 		});
 		return cache;
 	}
@@ -161,6 +185,7 @@ export class KeyvCacheableMemory
 
 /**
  * Creates a new Keyv instance with a new KeyvCacheableMemory store. This also sets `serialization` to `false` on the Keyv instance for optimization.
+ * The Keyv instance emits the `warn` event of the store.
  * @param options
  * @returns
  */
@@ -168,13 +193,19 @@ export function createKeyv(options?: KeyvCacheableMemoryOptions): Keyv {
 	const store = new KeyvCacheableMemory(options);
 	const namespace = options?.namespace;
 
-	// biome-ignore lint/suspicious/noImplicitAnyLet: allowed
-	let ttl;
-	/* v8 ignore next -- @preserve */
-	if (options?.ttl && Number.isInteger(options.ttl)) {
-		ttl = options?.ttl as number;
+	let ttl: number | undefined;
+	if (
+		typeof options?.ttl === "number" &&
+		Number.isInteger(options.ttl) &&
+		options.ttl > 0
+	) {
+		ttl = options.ttl;
 	}
 
 	// The store is in memory. Thus Keyv does not need to serialize the values.
-	return new Keyv({ store, namespace, ttl, serialization: false });
+	const keyv = new Keyv({ store, namespace, ttl, serialization: false });
+	store.on("warn", (warning) => {
+		keyv.emit("warn", warning);
+	});
+	return keyv;
 }

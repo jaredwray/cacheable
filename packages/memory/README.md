@@ -89,24 +89,48 @@ const cache = new CacheableMemory({ ttl: '15m' }); //sets the default ttl to 15 
 cache.set('key', 'value', '1h'); //sets the ttl to 1 hour (3600000 ms) and overrides the default
 ```
 
-if you want to disable the `ttl` you can set it to `0` or `undefined`:
+## Default ttl and ttl on a write
+
+The same value has a different result as a default `ttl` and as the `ttl` of a write:
+
+| Input | Default `ttl` | `ttl` on a write |
+| --- | --- | --- |
+| Omitted | The cache has no default. | The value gets the default. With no default, the value does not expire. |
+| Positive number or string such as `'1h'` | Sets the default. | The value expires after that time. |
+| `0`, `'0s'`, or a negative number | The cache keeps the current default and emits `warn`. | The cache deletes the key. |
+| `undefined`, `null`, or `Infinity` | Clears the default. | The value does not expire, also when the cache has a default. |
+| `NaN` | The cache keeps the current default and emits `warn`. | The write throws a `TypeError`. The value does not change. |
+
+These rules apply to `set()`, `setMany()`, `wrap()`, and `getOrSet()`, and to the `ttl` property of a `SetOptions` object:
 
 ```javascript
-import { CacheableMemory } from 'cacheable';
-const cache = new CacheableMemory({ ttl: 0 }); //sets the default ttl to 0 which is disabled
-cache.set('key', 'value', 0); //sets the ttl to 0 which is disabled
+import { CacheableMemory } from '@cacheable/memory';
+const cache = new CacheableMemory({ ttl: '1h' });
+cache.set('key', 'value'); // gets the default ttl of 1 hour
+cache.set('key', 'value', '5m'); // expires after 5 minutes
+cache.set('key', 'value', null); // does not expire
+cache.set('key', 'value', deadline - Date.now()); // deletes the key if the deadline is in the past
 ```
 
-If you set the ttl to anything below `0` or `undefined` it will disable the ttl for the cache and the value that returns will be `undefined`. With no ttl set the value will be stored `indefinitely`.
+An omitted `ttl` is different from an explicit `undefined`. Do not send a variable that can be `undefined` if you want the default:
 
 ```javascript
-import { CacheableMemory } from 'cacheable';
-const cache = new CacheableMemory({ ttl: 0 }); //sets the default ttl to 0 which is disabled
-console.log(cache.ttl); // undefined
+cache.set('key', 'value', options.ttl); // does not expire if options.ttl is undefined
+cache.set('key', 'value', options.ttl ?? cache.ttl); // gets the default if options.ttl is undefined
+```
+
+The limit of [`maxTtl`](#maximum-time-to-live-maxttl) applies to each value, also to a value that you set with `null`.
+
+You can change the default `ttl` after you make the cache. The `warn` event has an object of the form `{ message, ttl }`. If the constructor gets an incorrect `ttl`, the cache emits `warn` after the constructor returns, thus you can add a listener first:
+
+```javascript
+import { CacheableMemory } from '@cacheable/memory';
+const cache = new CacheableMemory({ ttl: 0 }); // no default ttl, emits warn
+cache.on('warn', ({ message }) => console.warn(message));
 cache.ttl = '1h'; // sets the default ttl to 1 hour (3600000 ms)
+cache.ttl = -1; // keeps the default of 1 hour, emits warn
 console.log(cache.ttl); // '1h'
-cache.ttl = -1; // sets the default ttl to 0 which is disabled
-console.log(cache.ttl); // undefined
+cache.ttl = undefined; // clears the default ttl
 ```
 
 ## Retrieving raw cache entries
@@ -369,7 +393,7 @@ cache.onHook(CacheableMemoryHooks.AFTER_GET, (item) => {
 });
 ```
 
-A `BEFORE_SET` handler can change the `key`, `value`, or `ttl` before the entry is stored. The `ttl` accepts a number (milliseconds), a [shorthand string](#shorthand-for-time-to-live-ttl), or a `SetOptions` object (`{ ttl, expire }`):
+A `BEFORE_SET` handler can change the `key`, `value`, or `ttl` before the entry is stored. The `ttl` accepts a number (milliseconds), a [shorthand string](#shorthand-for-time-to-live-ttl), or a `SetOptions` object (`{ ttl, expire }`). The item has no `ttl` property when the caller omitted it. If a handler sets `ttl` to `undefined`, the value does not expire. If a handler sets `ttl` to `0`, the cache deletes the key:
 
 ```javascript
 cache.onHook(CacheableMemoryHooks.BEFORE_SET, (item) => {
@@ -389,7 +413,7 @@ Hooks are dispatched synchronously via `hookSync`, which **skips `async` handler
 
 ## CacheableMemory Options
 
-* `ttl`: The time to live for the cache in milliseconds. Default is `undefined` which is means indefinitely.
+* `ttl`: The [default time to live](#default-ttl-and-ttl-on-a-write) in milliseconds or in the shorthand format. Default is `undefined`, which means that a value does not expire.
 * `maxTtl`: The maximum time to live for any cache entry. When set, TTLs exceeding this value are capped. Default is `undefined` (no maximum).
 * `useClones`: If the cache should use clones for the values. Default is `true`.
 * `lruSize`: The size of the LRU cache. Default is `0`, which disables the LRU cache (no LRU eviction is performed). Maximum is `16,777,216 (2^24)`.
@@ -402,8 +426,8 @@ Hooks are dispatched synchronously via `hookSync`, which **skips `async` handler
 
 A returned `undefined` means no value. The cache treats `0`, `false`, `""`, `null`, `NaN`, and `0n` as valid values.
 
-* `set(key, value, ttl?)`: Sets a value in the cache.
-* `setMany([{key, value, ttl?}])`: Sets multiple values in the cache from `CacheableItem`.
+* `set(key, value, ttl?)`: Sets a value in the cache. A `ttl` of zero or less [deletes the key](#default-ttl-and-ttl-on-a-write).
+* `setMany([{key, value, ttl?}])`: Sets multiple values in the cache from `CacheableItem`. If a key is in more than one item, the last item wins.
 * `get(key)`: Gets a value from the cache.
 * `getMany([keys])`: Gets multiple values from the cache.
 * `getRaw(key)`: Gets a value from the cache as `CacheableStoreItem`.
@@ -417,7 +441,7 @@ A returned `undefined` means no value. The cache treats `0`, `false`, `""`, `nul
 * `wrap(function, WrapSyncOptions)`: Wraps a `sync` function in a cache.
 * `clear()`: Clears the cache.
 * `onHook(hook, handler)`: Registers a handler for a `CacheableMemoryHooks` event. See [CacheableMemory Hooks and Events](#cacheablememory-hooks-and-events).
-* `ttl`: The default time to live for the cache in milliseconds. Default is `undefined` which is disabled.
+* `ttl`: The [default time to live](#default-ttl-and-ttl-on-a-write) in milliseconds or in the shorthand format. Default is `undefined`, which means that a value does not expire.
 * `maxTtl`: The maximum time to live for any cache entry. When set, TTLs exceeding this value are capped. Default is `undefined` (no maximum).
 * `useClones`: If the cache should use clones for the values. Default is `true`.
 * `lruSize`: The size of the LRU cache. Default is `0`, which disables the LRU cache (no LRU eviction is performed). Maximum is `16,777,216 (2^24)`.
@@ -523,14 +547,14 @@ console.log(user1 === user2); // true (served from cache)
 The third argument accepts the following options:
 
 ```typescript
-export type GetOrSetFunctionOptions = {
-	ttl?: number | string;
+export type CacheableMemoryGetOrSetOptions = {
+	ttl?: number | string | null;
 	cacheErrors?: boolean;
 	throwErrors?: boolean | 'function' | 'store';
 };
 ```
 
-* `ttl`: The time to live for the stored value. If omitted it falls back to the instance default `ttl`. Accepts milliseconds or the [shorthand](#shorthand-for-time-to-live-ttl) format such as `1h`.
+* `ttl`: The time to live for the stored value. If omitted it falls back to the instance default `ttl`. The [rules for a write](#default-ttl-and-ttl-on-a-write) apply. Accepts milliseconds or the [shorthand](#shorthand-for-time-to-live-ttl) format such as `1h`.
 * `cacheErrors`: When `true`, errors thrown by the function are cached so the function is not retried until the entry expires. Default is `false`.
 * `throwErrors`: Controls whether errors are rethrown. `false` (default) emits errors on the `error` event and returns `undefined`; `true` rethrows any error; `'function'` only rethrows errors from the provided function; `'store'` only rethrows errors from reading/writing the cache.
 
@@ -555,7 +579,8 @@ Version 3 uses [Keyv](https://keyv.org) version 6. These changes apply to `KeyvC
 * **Node.js**: Node.js 22.19 or later is necessary.
 * **Keyv 6 storage adapter**: `KeyvCacheableMemory` follows the storage adapter contract of Keyv 6. Use it with a Keyv 6 instance. Do not use it as the store of a Keyv 5 instance. Keyv 5 gives a time to live to `set()`, and each entry with a time to live then expires immediately.
 * **`set(key, value, expires)`**: The third argument is the absolute expiry time, in milliseconds since the Unix epoch. In version 2, it was a time to live in milliseconds. If you call `set()` on the adapter, change this argument. With no third argument, the adapter uses its default `ttl`, as in version 2.
-* **TTL of zero or less in `keyv.set()`**: Keyv 6 gives no expiry time to the adapter for a TTL of zero or less. The adapter then uses its default `ttl`. A TTL of zero gives the same result as in version 2. In version 2, an entry with a negative TTL expired immediately.
+* **TTL of zero or less in `keyv.set()`**: Keyv 6.2.0 gives no expiry time to the adapter for a TTL of zero or less. The adapter then uses its default `ttl`. A TTL of zero gives the same result as in version 2. In version 2, an entry with a negative TTL expired immediately. A Keyv version with [this change](https://github.com/jaredwray/keyv/pull/2368) deletes the key.
+* **No expiry in `keyv.set()`**: Keyv gives no expiry time to the adapter for an omitted TTL and also for a TTL with no expiry. The adapter then uses its default `ttl`.
 * **Results**: `set()` returns `true`. `setMany()` and `deleteMany()` return one boolean for each key. `setMany()` takes entries of the form `{ key, value, expires }`.
 * **Events**: `KeyvCacheableMemory` now extends `Hookified`. The `on()` function adds a listener to the adapter and returns the adapter with the type `IEventEmitter`. The adapter emits the `error` event of the `CacheableMemory` instance of each namespace. In version 2, `on()` added the listener to the `CacheableMemory` instance of the current namespace only.
 * **`error` listener**: Keyv 6 throws the error when it emits `error` and no listener exists. `CacheableMemory` emits `error` only for an `lruSize` that is too large. If you set `lruSize` on the store of a Keyv instance, add a listener: `keyv.on('error', handler)`.
@@ -563,6 +588,25 @@ Version 3 uses [Keyv](https://keyv.org) version 6. These changes apply to `KeyvC
 * **Keys with a namespace**: Version 2 stored the key `foo` as `ns:foo` in the `CacheableMemory` instance of the namespace `ns`. Version 3 stores the key as `foo`.
 * **Hooks of the store**: When Keyv gives an expiry time, the `ttl` of each item in the `BEFORE_SET`, `AFTER_SET`, `BEFORE_SET_MANY`, and `AFTER_SET_MANY` hooks of `CacheableMemory` is an object of the form `{ expire }`. In version 2, it was a number.
 * **`CacheableMemory.setMany()`**: The `ttl` of an item can now be a `SetOptions` object, as in `set()`.
+
+Version 3 also changes the [rules for the `ttl`](#default-ttl-and-ttl-on-a-write) of `CacheableMemory`:
+
+* **`ttl` of `0` on a write**: The cache deletes the key. In version 2, the value did not expire. To keep a value with no expiration time, use `null`.
+* **Negative `ttl` on a write**: The cache deletes the key immediately. In version 2, the value expired at the next read.
+* **Explicit `undefined` or `null` on a write**: The value does not expire. In version 2, it got the default `ttl`. To get the default, omit the argument or the property. This also applies to `setMany()`, `wrap()`, and `getOrSet()`.
+* **`SetOptions` object with no `ttl` and no `expire`**: The value gets the default `ttl`. In version 2, it did not expire.
+* **`NaN` on a write**: The write throws a `TypeError`. In version 2, the value did not expire.
+* **Default `ttl` of `0`, a negative number, or `NaN`**: The cache keeps the current default and emits `warn`. In version 2, the setter cleared the default. To clear the default, use `undefined`, `null`, or `Infinity`.
+* **`BEFORE_SET` hook**: The item has no `ttl` property when the caller omitted the `ttl`.
+* **`wrap()` with no `ttl`**: Each write uses the default `ttl` of that time. In version 2, `wrap()` kept the default from the time of the `wrap()` call.
+* **`warn` event**: `KeyvCacheableMemory` and the Keyv instance from `createKeyv()` also emit the `warn` event of the cache.
+
+| Version 2 | Version 3 |
+| --- | --- |
+| `cache.set('key', 'value', 0)` | `cache.set('key', 'value', null)` |
+| `cache.set('key', 'value', { ttl: 0 })` | `cache.set('key', 'value', { ttl: null })` |
+| `cache.set('key', 'value', undefined)` | `cache.set('key', 'value')` |
+| `cache.ttl = 0` | `cache.ttl = undefined` |
 
 Refer to the [Keyv v5 to v6 migration guide](https://keyv.org/docs/migration/v5-to-v6/) for the changes in Keyv.
 
