@@ -28,6 +28,28 @@ export enum FlatCacheEvents {
 	EXPIRED = "expired",
 }
 
+/**
+ * Make the ttl that tells CacheableMemory to keep an item with no expiration time, also when the cache
+ * has a default ttl. The `ttl` property must be present: a missing property can select the default ttl.
+ * Each write gets a new object, because a hook can change it.
+ */
+const noExpiry = () => ({ ttl: undefined });
+
+/**
+ * Get the default ttl for CacheableMemory. In flat-cache, a default ttl of zero is the same as no
+ * default ttl, thus this function does not send the zero.
+ * @param {number|string} [ttl] - The ttl from the options
+ * @returns {number|string|undefined} - The default ttl, or undefined for a ttl of zero
+ */
+function getDefaultTtl(ttl?: number | string): number | string | undefined {
+	try {
+		return shorthandToMilliseconds(ttl) ? ttl : undefined;
+	} catch {
+		// The constructor does not throw for an incorrect string. The first write that uses it throws.
+		return ttl;
+	}
+}
+
 export class FlatCache extends Hookified {
 	private readonly _cache = new CacheableMemory();
 	private _cacheDir = ".cache";
@@ -43,7 +65,7 @@ export class FlatCache extends Hookified {
 		super({ throwOnEmptyListeners: false });
 		if (options) {
 			this._cache = new CacheableMemory({
-				ttl: options.ttl,
+				ttl: getDefaultTtl(options.ttl),
 				useClone: options.useClone,
 				lruSize: options.lruSize,
 				checkInterval: options.expirationInterval,
@@ -209,9 +231,7 @@ export class FlatCache extends Hookified {
 					// Check if this is the new format with key/value/expires properties
 					/* v8 ignore next -- @preserve */
 					if (item && typeof item === "object" && "key" in item) {
-						this._cache.set(item.key as string, item.value, {
-							expire: item.expires as number,
-						});
+						this.restoreItem(item.key, item.value, item.expires);
 					} else {
 						// Old legacy format - key is the cache key, value is the cache value
 						if (item && typeof item === "object" && item.timestamp) {
@@ -249,13 +269,11 @@ export class FlatCache extends Hookified {
 			readStream.on("end", () => {
 				const items = this._parse(streamData);
 				for (const key of Object.keys(items)) {
-					if (items[key].expires === 0) {
-						this.set(items[key].key as string, items[key].value, 0);
-					} else {
-						this._cache.set(items[key].key as string, items[key].value, {
-							expire: items[key].expires as number,
-						});
-					}
+					this.restoreItem(
+						items[key].key,
+						items[key].value,
+						items[key].expires,
+					);
 				}
 
 				this._changesSinceLastSave = true;
@@ -351,16 +369,39 @@ export class FlatCache extends Hookified {
 	 */
 	// biome-ignore lint/suspicious/noExplicitAny: type format
 	public set(key: string, value: any, ttl?: number | string) {
-		this._cache.set(key, value, ttl);
-		if (shorthandToMilliseconds(ttl) === 0) {
+		const milliseconds = shorthandToMilliseconds(ttl);
+		if ((ttl ?? undefined) === undefined) {
+			// Do not send `undefined`, because CacheableMemory can read it as "no expiration time"
+			this._cache.set(key, value);
+		} else if (Number.isNaN(milliseconds)) {
+			this._cache.set(key, value, noExpiry());
+		} else if (milliseconds === 0) {
+			this._cache.set(key, value, noExpiry());
 			const item = this._cache.getRaw(key);
 			// A hook or a maxTtl on the memory cache can give the item an expiration time
 			if (item && !item.expires) {
 				this._noTtlItems.add(item);
 			}
+		} else {
+			this._cache.set(key, value, ttl);
 		}
 
 		this._changesSinceLastSave = true;
+	}
+
+	/**
+	 * Sets an item from a cache file. The default ttl does not apply to the item.
+	 * @param key {string} the key to set
+	 * @param value {object} the value of the key
+	 * @param [expires] {number} the saved expiration time. 0 shows that the user set a ttl of 0
+	 */
+	// biome-ignore lint/suspicious/noExplicitAny: type format
+	private restoreItem(key: string, value: any, expires?: number) {
+		if (expires === 0) {
+			this.set(key, value, 0);
+		} else {
+			this._cache.set(key, value, expires ? { expire: expires } : noExpiry());
+		}
 	}
 
 	/**
