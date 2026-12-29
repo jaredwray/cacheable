@@ -563,7 +563,9 @@ export class CacheableMemory extends Hookified {
 	 * @param {Array<CacheableItem | CacheableMemoryHookItem>} items - The items to set. The `ttl` of an item
 	 * has the same rules as in `set()`. An item with no `ttl` property gets the default ttl. If a key is in
 	 * more than one item, the last item wins.
-	 * @throws {TypeError} If a ttl is `NaN`. The cache does not change any key.
+	 * @throws {TypeError} If the ttl of an item is `NaN`. The cache does not change any key. If a `BEFORE_SET`
+	 * handler sets the ttl to `NaN`, the cache does not change the key of that item, but it keeps the items
+	 * before it.
 	 * @returns {void}
 	 */
 	public setMany(items: Array<CacheableItem | CacheableMemoryHookItem>): void {
@@ -946,7 +948,7 @@ export class CacheableMemory extends Hookified {
 	): T | undefined {
 		const hasTtl = Boolean(options && "ttl" in options);
 		const getOrSetOptions: GetOrSetSyncOptions = {
-			cache: this as CacheSyncInstance,
+			cache: hasTtl ? (this as CacheSyncInstance) : this.withDefaultTtl(),
 			ttl: hasTtl ? (options?.ttl ?? undefined) : this._ttl,
 			cacheErrors: options?.cacheErrors,
 			throwErrors: options?.throwErrors,
@@ -956,8 +958,8 @@ export class CacheableMemory extends Hookified {
 	}
 
 	/**
-	 * Makes a view of this cache for `wrapSync()`. That function always gives a ttl to `set()`. The view
-	 * omits it, thus each write uses the default ttl.
+	 * Makes a view of this cache for `wrapSync()` and `getOrSetSync()`. Those functions always give a ttl
+	 * to `set()`. The view omits it, thus each write uses the default ttl of that time.
 	 * @returns {CacheSyncInstance} - The view
 	 */
 	private withDefaultTtl(): CacheSyncInstance {

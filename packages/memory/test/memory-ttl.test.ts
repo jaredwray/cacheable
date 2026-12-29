@@ -241,6 +241,15 @@ describe("ttl on a write", () => {
 		expect(cache.getRaw("none")?.expires).toBeUndefined();
 	});
 
+	test("getOrSet() with no ttl uses a default ttl that the function sets", () => {
+		const cache = new CacheableMemory();
+		cache.getOrSet("key", () => {
+			cache.ttl = minute;
+			return "value";
+		});
+		expect(cache.getRaw("key")?.expires).toBe(Date.now() + minute);
+	});
+
 	test("wrap() with no ttl emits the error of the function on the cache", () => {
 		const cache = new CacheableMemory({ ttl: minute });
 		const errors: unknown[] = [];
