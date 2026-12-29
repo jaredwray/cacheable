@@ -523,8 +523,12 @@ describe("dns resolvers", () => {
 		const original = nodeDns.getServers();
 		nodeDns.setServers([server.address]);
 		try {
-			const { records } = await dns("example.test", options);
-			expect(records).toEqual(["192.0.2.1"]);
+			const net = new CacheableNet();
+			const first = await net.dns("example.test", options);
+			const second = await net.dns("example.test", options);
+			expect(first.records).toEqual(["192.0.2.1"]);
+			expect(second).toEqual(first);
+			expect(server.queries).toHaveLength(1);
 		} finally {
 			nodeDns.setServers(original);
 		}
