@@ -1,7 +1,7 @@
 {
 	"name": "@cacheable/net",
 	"version": "2.1.2",
-	"description": "High Performance Network Caching for Node.js with fetch, http 1.1, http 2, and cached WHOIS and RDAP lookups",
+	"description": "High Performance Network Caching for Node.js with fetch, http 1.1, http 2, and cached DNS, WHOIS, and RDAP lookups",
 	"type": "module",
 	"main": "./dist/index.cjs",
 	"module": "./dist/index.mjs",
@@ -56,7 +56,9 @@
 		"request caching",
 		"http 1.1 caching",
 		"http 2 caching",
+		"dns",
 		"dns caching",
+		"dns lookup",
 		"whois caching",
 		"whois",
 		"rdap",

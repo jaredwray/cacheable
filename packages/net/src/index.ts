@@ -1,6 +1,12 @@
 import { Cacheable, type CacheableOptions } from "cacheable";
 import { Hookified, type HookifiedOptions } from "hookified";
 import {
+	type DnsOptions,
+	type DnsRecordType,
+	type DnsResult,
+	dns,
+} from "./dns.js";
+import {
 	type DataResponse,
 	type FetchOptions,
 	type Response as FetchResponse,
@@ -690,6 +696,22 @@ export class CacheableNet extends Hookified {
 	}
 
 	/**
+	 * Look up the DNS records of a hostname. The instance cache keeps the result
+	 * for the TTL of the records, and concurrent lookups of the same records share
+	 * one query. To disable the cache for one lookup, set `options.caching` to
+	 * false.
+	 * @param {string} hostname The hostname. For a `PTR` lookup, this can be an IP address.
+	 * @param {DnsOptions} options Optional lookup options. The default type is `A`.
+	 * @returns {Promise<DnsResult>} The records and their expiry time.
+	 */
+	public async dns<T extends DnsRecordType = "A">(
+		hostname: string,
+		options?: DnsOptions<T>,
+	): Promise<DnsResult<T>> {
+		return dns(hostname, { ...options, cache: this._cache });
+	}
+
+	/**
 	 * Sets the Content-Type header if not already set.
 	 * Checks both "Content-Type" and "content-type" to handle case variations.
 	 * @param headers - The headers object to modify
@@ -708,6 +730,14 @@ export class CacheableNet extends Hookified {
 }
 
 export const Net = CacheableNet;
+export {
+	type DnsOptions,
+	type DnsRecordMap,
+	type DnsRecordType,
+	type DnsResult,
+	type DnsTlsaRecord,
+	dns,
+} from "./dns.js";
 export {
 	type DataResponse,
 	del,

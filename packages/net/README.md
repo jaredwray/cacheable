@@ -19,6 +19,7 @@
 * Custom serialization / deserialization with `stringify` and `parse` — at the instance level or per request
 * Request-level cache control with the `caching` option
 * `whois` and `rdap` lookups for domains, IPv4/IPv6 addresses, and ASNs with **both raw and JSON output**, dynamic IANA server discovery, referral following, and built-in caching
+* `dns` lookups with the DNS resolver of Node.js — the cache uses the TTL of the records and also keeps the names that do not exist
 * Extends [`hookified`](https://npmjs.com/package/hookified) so the instance is an event emitter / hookable object
 * All the features of [`cacheable`](https://npmjs.com/package/cacheable) — layered caching, LRU, TTL expiration, tags, and more
 * Full TypeScript support with comprehensive type definitions
@@ -50,6 +51,12 @@
   * [Standalone rdap](#standalone-rdap)
   * [RdapOptions](#rdapoptions)
   * [RdapResult](#rdapresult)
+* [DNS Lookups](#dns-lookups)
+  * [Record Types](#record-types)
+  * [DNS Cache Times](#dns-cache-times)
+  * [Standalone dns](#standalone-dns)
+  * [DnsOptions](#dnsoptions)
+  * [DnsResult](#dnsresult)
 * [CacheableNet Options](#cacheablenet-options)
 * [CacheableNet API](#cacheablenet-api)
 * [Exports and Types](#exports-and-types)
@@ -603,6 +610,108 @@ type RdapResult = {
 };
 ```
 
+# DNS Lookups
+
+`dns` looks up the DNS records of a hostname. It uses the `node:dns` module, so it adds no dependency. The instance cache keeps each result, and concurrent lookups of the same records share one query.
+
+```javascript
+import { CacheableNet } from '@cacheable/net';
+
+const net = new CacheableNet();
+
+const result = await net.dns('example.com'); // the default type is "A"
+result.query;   // "example.com"
+result.type;    // "A"
+result.records; // for example ["192.0.2.1", "192.0.2.2"]
+result.ttl;     // the TTL in milliseconds
+result.expires; // the time at which the result expires, in milliseconds since the epoch
+
+const { records } = await net.dns('example.com', { type: 'MX' });
+records[0].exchange; // TypeScript knows the shape of the records
+```
+
+`dns` converts the hostname to lowercase and an internationalized name to punycode. It does not remove `www.`, because `www.example.com` and `example.com` are different names. It does not accept a URL.
+
+When a lookup fails, `dns` rejects with the error of Node.js. Read `error.code`, for example `ENOTFOUND`, `ENODATA`, or `ETIMEOUT`.
+
+`dns` sends queries to a DNS server. It does not read the hosts file, but a `PTR` lookup of an IP address does.
+
+## Record Types
+
+The `records` property is always an array. This table shows the shape of one record:
+
+| Type | Record |
+|------|--------|
+| `A`, `AAAA` | `string` (the IP address) |
+| `CNAME`, `NS`, `PTR` | `string` (the hostname) |
+| `CAA` | `{ critical, issue?, issuewild?, iodef?, contactemail?, contactphone? }` |
+| `MX` | `{ priority, exchange }` |
+| `NAPTR` | `{ flags, service, regexp, replacement, order, preference }` |
+| `SOA` | `{ nsname, hostmaster, serial, refresh, retry, expire, minttl }` |
+| `SRV` | `{ priority, weight, port, name }` |
+| `TLSA` | `{ certUsage, selector, match, data }` (`data` is a hexadecimal string) |
+| `TXT` | `string[]` (the text chunks of one record) |
+
+For a `PTR` lookup, you can give an IP address:
+
+```javascript
+const { records } = await net.dns('192.0.2.1', { type: 'PTR' });
+```
+
+## DNS Cache Times
+
+| Answer | Time in the cache |
+|--------|-------------------|
+| `A` and `AAAA` records | The lowest TTL in the answer |
+| Records of other types | `defaultTtl`, because Node.js does not give their TTL |
+| A name that does not exist or has no records | `negativeTtl` |
+| Records with a TTL of zero | Not in the cache |
+| Other failures, for example a timeout | Not in the cache |
+
+The `ttl` option replaces the time for all records. It does not change `negativeTtl`.
+
+If different computers share a cache, their default DNS servers can give different answers. In that case, set `servers`. The cache keeps the answers for each `servers` value apart.
+
+## Standalone dns
+
+The standalone `dns` function uses a cache only when you give a `cache` instance.
+
+```javascript
+import { dns } from '@cacheable/net';
+import { Cacheable } from 'cacheable';
+
+const { records } = await dns('example.com');
+
+const cache = new Cacheable();
+const cached = await dns('example.com', { cache });
+```
+
+## DnsOptions
+
+| Option | Type | Default | Description |
+|--------|------|---------|-------------|
+| `type` | `DnsRecordType` | `"A"` | The record type |
+| `servers` | `string[]` | the servers that Node.js uses | The DNS servers, for example `["1.1.1.1"]` |
+| `timeout` | `number` | Node.js default | The time in milliseconds to wait for the first try. The full lookup can be longer |
+| `tries` | `number` | Node.js default | The number of tries for each server |
+| `caching` | `boolean` | `true` | Set to `false` to disable the cache for this lookup |
+| `cache` | `Cacheable` | instance cache | The cache instance (standalone `dns` uses a cache only when you give one) |
+| `ttl` | `number \| string` | – | A TTL that replaces the TTL of the records |
+| `defaultTtl` | `number \| string` | `"5m"` | The TTL for all types other than `A` and `AAAA` |
+| `negativeTtl` | `number \| string` | `"30s"` | The TTL for a name that does not exist or has no records. Use `0` to disable |
+
+## DnsResult
+
+```typescript
+type DnsResult<T extends DnsRecordType> = {
+  query: string;               // the normalized hostname or IP address
+  type: T;                     // the record type
+  records: DnsRecordMap[T][];  // the records
+  ttl: number;                 // the TTL in milliseconds when the result was resolved
+  expires: number;             // the expiry time in milliseconds since the epoch
+};
+```
+
 # CacheableNet Options
 
 The constructor accepts `CacheableNetOptions`, which also extends `HookifiedOptions`:
@@ -658,6 +767,7 @@ type FetchOptions = Omit<RequestInit, 'cache'> & {
 * `head(url, options?)` — HEAD request; returns the raw `Response` (no body). Never cached.
 * `whois(query, options?)` — WHOIS lookup; returns a `WhoisResult` with raw text and parsed fields.
 * `rdap(query, options?)` — RDAP lookup; returns an `RdapResult` with raw JSON and parsed data.
+* `dns<T>(hostname, options?)` — DNS lookup; returns a `DnsResult<T>` with the records and the expiry time.
 
 Inherited from [`hookified`](https://npmjs.com/package/hookified): `on`, `once`, `off`, `emit`, `onHook`, `removeHook`, and the rest of the event/hook API.
 
@@ -674,6 +784,7 @@ Inherited from [`hookified`](https://npmjs.com/package/hookified): `on`, `once`,
 
 * `fetch`, `get`, `post`, `patch`, `del`, `head` — HTTP helpers (no standalone `put`).
 * `whois`, `whoisRaw`, `rdap` — registration data lookups.
+* `dns` — DNS lookups.
 * `normalizeWhoisQuery`, `detectQueryType`, `parseWhois`, `queryWhoisServer` — WHOIS building blocks.
 
 **Types**
@@ -682,6 +793,7 @@ Inherited from [`hookified`](https://npmjs.com/package/hookified): `on`, `once`,
 * `FetchOptions`, `FetchRequestInit`, `FetchResponse`, `DataResponse`, `GetResponse`
 * `WhoisOptions`, `WhoisResult`, `WhoisFields`, `WhoisHop`, `WhoisQueryType`, `QueryWhoisServerOptions`
 * `RdapOptions`, `RdapResult`
+* `DnsOptions`, `DnsResult`, `DnsRecordType`, `DnsRecordMap`, `DnsTlsaRecord`
 
 > `FetchResponse` is the runtime `Response` type and `GetResponse` is a backward-compatible alias of `DataResponse`.
 
