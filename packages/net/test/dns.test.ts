@@ -407,6 +407,23 @@ describe("dns cache", () => {
 		expect(records).toEqual(["192.0.2.1"]);
 	});
 
+	test("fills each cache when two caches do the same lookup", async () => {
+		const server = await startDns(() => ({ answers: [a("192.0.2.1")] }));
+		const first = new CacheableNet();
+		const second = new CacheableNet();
+		const options = { servers: [server.address] };
+
+		await Promise.all([
+			first.dns("example.test", options),
+			second.dns("example.test", options),
+		]);
+		server.queries.length = 0;
+		await first.dns("example.test", options);
+		await second.dns("example.test", options);
+
+		expect(server.queries).toEqual([]);
+	});
+
 	test("does not use the cache when caching is false", async () => {
 		const server = await startDns(() => ({ answers: [a("192.0.2.1")] }));
 		const net = new CacheableNet();
@@ -529,6 +546,22 @@ describe("dns resolvers", () => {
 			expect(first.records).toEqual(["192.0.2.1"]);
 			expect(second).toEqual(first);
 			expect(server.queries).toHaveLength(1);
+		} finally {
+			nodeDns.setServers(original);
+		}
+	});
+
+	test("does not use an old answer after dns.setServers", async () => {
+		const before = await startDns(() => ({ answers: [a("10.0.0.1")] }));
+		const after = await startDns(() => ({ answers: [a("192.0.2.1")] }));
+		const net = new CacheableNet();
+		const original = nodeDns.getServers();
+		try {
+			nodeDns.setServers([before.address]);
+			await net.dns("example.test");
+			nodeDns.setServers([after.address]);
+			const { records } = await net.dns("example.test");
+			expect(records).toEqual(["192.0.2.1"]);
 		} finally {
 			nodeDns.setServers(original);
 		}

@@ -670,7 +670,7 @@ const { records } = await net.dns('192.0.2.1', { type: 'PTR' });
 
 The `ttl` option replaces the time for all records. It does not change `negativeTtl`.
 
-If different computers share a cache, their default DNS servers can give different answers. In that case, set `servers`. The cache keeps the answers for each `servers` value apart.
+Different DNS servers can give different answers. The cache keeps the answers of each list of servers apart. The list is the `servers` option or the default servers of Node.js. Computers that share a cache thus share an answer only when they use the same servers.
 
 ## Standalone dns
 

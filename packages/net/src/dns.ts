@@ -318,13 +318,15 @@ export async function dns<T extends DnsRecordType = "A">(
 		return (await runDns(query, type, options)) as DnsResult<T>;
 	}
 
-	// The servers can change the answer. The "@" keeps these keys apart from the
-	// keys without servers for all hostnames.
-	const scope = options.servers ? `@${JSON.stringify(options.servers)}` : "";
-	const cacheKey = `dns:${type}${scope}:${query}`;
+	// Different servers can give different answers. dns.setServers() can also
+	// change the default servers between two lookups.
+	const servers = JSON.stringify(options.servers ?? nodeDns.getServers());
+	const cacheKey = `dns:${type}:${servers}:${query}`;
 
+	// Lookups share a query only when they use the same cache. Thus each cache
+	// gets its own entry.
 	const entry = await coalesceAsync<DnsResult | CachedFailure>(
-		`net:${cacheKey}`,
+		`net:${cache.cacheId}:${cacheKey}`,
 		async () => {
 			const existing = await cache.get<DnsResult | CachedFailure>(cacheKey);
 			if (existing) {
