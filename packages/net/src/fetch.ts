@@ -112,6 +112,15 @@ function normalizeRequestHeaders(
 }
 
 /**
+ * Gives the ttl for a response and its policy. A response with a lifetime of zero stays in the cache,
+ * because the next request must revalidate it. Thus the ttl is `null` and not zero.
+ */
+function getPolicyTtl(policy: CachePolicy): number | null {
+	const ttl = policy.timeToLive();
+	return ttl > 0 ? ttl : null;
+}
+
+/**
  * Fetch data from a URL with optional request options.
  *
  * When `httpCachePolicy` is enabled (default), cache entries will have their TTL
@@ -305,7 +314,7 @@ export async function fetch(
 		/* v8 ignore next -- @preserve */
 		if (!modified) {
 			// Calculate new TTL from updated policy
-			const ttl = updatedPolicy.timeToLive();
+			const ttl = getPolicyTtl(updatedPolicy);
 
 			// Store updated policy with new TTL
 			await options.cache.set(policyKey, updatedPolicy.toObject(), ttl);
@@ -378,7 +387,7 @@ export async function fetch(
 	// Check if the response is cacheable
 	if (newPolicy.storable()) {
 		// Calculate TTL from cache policy
-		const ttl = newPolicy.timeToLive();
+		const ttl = getPolicyTtl(newPolicy);
 
 		// Store the response and policy with appropriate TTL
 		await Promise.all([
