@@ -6,6 +6,15 @@ import {
 	runIfFn,
 } from "@cacheable/utils";
 import { Keyv, type KeyvValue } from "keyv";
+import {
+	type CacheTtl,
+	isExpiredTtl,
+	omittedTtl,
+	resolveTtl,
+	type TtlInput,
+	toExpires,
+	toStoreTtl,
+} from "./ttl.js";
 import { type WrapScope, WrapWrites } from "./wrap-writes.js";
 
 type StoredDataRaw<T> = KeyvValue<T> | undefined;
@@ -38,10 +47,6 @@ const addErrorListener = (store: Keyv) => {
 	store.on("error", () => {});
 };
 
-// Keyv 6 gives no expiry to an entry that has a TTL below zero.
-// Version 7 expired such an entry immediately. The cache deletes the key to keep that result.
-const isExpiredTtl = (ttl?: number) => typeof ttl === "number" && ttl < 0;
-
 // With `nonBlocking`, the caller does not wait for the store writes.
 // `allSettled()` never rejects, so a write that fails cannot stop the process.
 const settle = (operations: Array<Promise<unknown>>) => {
@@ -50,7 +55,7 @@ const settle = (operations: Array<Promise<unknown>>) => {
 
 export type CreateCacheOptions = {
 	stores?: Keyv[];
-	ttl?: number;
+	ttl?: number | null;
 	refreshThreshold?: number;
 	refreshAllStores?: boolean;
 	preventStaleWrapWrites?: boolean;
@@ -59,7 +64,7 @@ export type CreateCacheOptions = {
 };
 
 type WrapOptions<T> = {
-	ttl?: number | ((value: T) => number);
+	ttl?: CacheTtl | ((value: T) => CacheTtl);
 	refreshThreshold?: number | ((value: T) => number);
 };
 
@@ -67,24 +72,14 @@ type WrapOptionsRaw<T> = WrapOptions<T> & {
 	raw: true;
 };
 
+type CacheEntry<T> = { key: string; value: T; ttl?: CacheTtl };
+
 export type Cache = {
 	get: <T>(key: string) => Promise<T | undefined>;
 	mget: <T>(keys: string[]) => Promise<Array<T | undefined>>;
 	ttl: (key: string) => Promise<number | undefined>;
-	set: <T>(key: string, value: T, ttl?: number) => Promise<T>;
-	mset: <T>(
-		list: Array<{
-			key: string;
-			value: T;
-			ttl?: number;
-		}>,
-	) => Promise<
-		Array<{
-			key: string;
-			value: T;
-			ttl?: number;
-		}>
-	>;
+	set: <T>(key: string, value: T, ttl?: CacheTtl) => Promise<T>;
+	mset: <T>(list: Array<CacheEntry<T>>) => Promise<Array<CacheEntry<T>>>;
 	del: (key: string) => Promise<boolean>;
 	mdel: (keys: string[]) => Promise<boolean>;
 	clear: () => Promise<boolean>;
@@ -96,7 +91,7 @@ export type Cache = {
 	wrap<T>(
 		key: string,
 		fnc: () => T | Promise<T>,
-		ttl?: number | ((value: T) => number),
+		ttl?: CacheTtl | ((value: T) => CacheTtl),
 		refreshThreshold?: number | ((value: T) => number),
 	): Promise<T>;
 	wrap<T>(
@@ -115,14 +110,13 @@ export type Events = {
 	get: <T>(data: { key: string; value?: T; error?: unknown }) => void;
 	mget: <T>(data: { keys: string[]; value?: T[]; error?: unknown }) => void;
 	set: <T>(data: { key: string; value: T; error?: unknown }) => void;
-	mset: <T>(data: {
-		list: Array<{ key: string; value: T; ttl?: number }>;
-		error?: unknown;
-	}) => void;
+	mset: <T>(data: { list: Array<CacheEntry<T>>; error?: unknown }) => void;
 	del: (data: { key: string; error?: unknown }) => void;
 	mdel: (data: { keys: string[]; error?: unknown }) => void;
 	clear: (error?: unknown) => void;
 	refresh: <T>(data: { key: string; value: T; error?: unknown }) => void;
+	/** The cache ignored a default ttl that is not valid. */
+	warn: (data: { message: string; ttl: unknown }) => void;
 };
 
 export const createCache = (options?: CreateCacheOptions): Cache => {
@@ -131,6 +125,19 @@ export const createCache = (options?: CreateCacheOptions): Cache => {
 	const stores = options?.stores?.length ? options.stores : [keyv];
 	for (const store of stores) {
 		addErrorListener(store);
+	}
+
+	let defaultTtl = options?.ttl ?? undefined;
+	if (defaultTtl !== undefined && !(defaultTtl > 0)) {
+		const warning = {
+			message: `The default ttl must be more than zero. The cache ignored the value ${defaultTtl}.`,
+			ttl: defaultTtl,
+		};
+		defaultTtl = undefined;
+		// The caller can add a listener only after this function returns.
+		queueMicrotask(() => eventEmitter.emit("warn", warning));
+	} else if (defaultTtl === Number.POSITIVE_INFINITY) {
+		defaultTtl = undefined;
 	}
 
 	const nonBlocking = options?.nonBlocking ?? false;
@@ -294,14 +301,13 @@ export const createCache = (options?: CreateCacheOptions): Cache => {
 		stores: Keyv[],
 		key: string,
 		value: T,
-		ttl?: number,
+		ttl: number | undefined,
 	): Promise<T> => {
 		try {
-			const storeTtl = ttl ?? options?.ttl;
 			const promises = stores.map(async (store, i) => {
-				await (isExpiredTtl(storeTtl)
+				await (isExpiredTtl(ttl)
 					? store.delete(key)
-					: store.set(key, value, storeTtl));
+					: store.set(key, value, toStoreTtl(ttl, store)));
 				eventEmitter.emit("set", { key, value, store: _storeLabel(i) });
 			});
 
@@ -320,24 +326,39 @@ export const createCache = (options?: CreateCacheOptions): Cache => {
 		}
 	};
 
-	const mset = async <T>(
-		stores: Keyv[],
-		rawList: Array<{ key: string; value: T; ttl?: number }>,
-	) => {
-		const list = rawList.map(({ key, value, ttl }) => ({
-			key,
-			value,
-			ttl: ttl ?? options?.ttl,
-		}));
-		const liveList = list.filter(({ ttl }) => !isExpiredTtl(ttl));
-		// The last entry of a key gives the result for that key.
-		const lastTtls = new Map(list.map(({ key, ttl }) => [key, ttl]));
-		const expiredKeys = [...lastTtls.keys()].filter((key) =>
-			isExpiredTtl(lastTtls.get(key)),
+	const mset = async <T>(stores: Keyv[], rawList: Array<CacheEntry<T>>) => {
+		// A ttl that is `NaN` must fail before the first change. The last entry of a key wins.
+		const entries = new Map(
+			rawList.map((entry) => {
+				const { key, value } = entry;
+				const input = "ttl" in entry ? entry.ttl : omittedTtl;
+				return [key, { key, value, ttl: resolveTtl(input, defaultTtl) }];
+			}),
 		);
+		// `ttl` is not in an entry when no ttl applies. An explicit `undefined` or `null` stays.
+		const inherited = defaultTtl === undefined ? {} : { ttl: defaultTtl };
+		const list = rawList.map((entry): CacheEntry<T> => {
+			const { key, value } = entry;
+			return {
+				key,
+				value,
+				...("ttl" in entry ? { ttl: entry.ttl } : inherited),
+			};
+		});
+		const liveEntries = [...entries.values()].filter(
+			({ ttl }) => !isExpiredTtl(ttl),
+		);
+		const expiredKeys = [...entries.values()]
+			.filter(({ ttl }) => isExpiredTtl(ttl))
+			.map(({ key }) => key);
 		try {
 			const promises = stores.map(async (store) => {
-				await store.setMany(liveList);
+				await store.setMany(
+					liveEntries.map((entry) => ({
+						...entry,
+						ttl: toStoreTtl(entry.ttl, store),
+					})),
+				);
 				if (expiredKeys.length > 0) {
 					await store.deleteMany(expiredKeys);
 				}
@@ -424,12 +445,28 @@ export const createCache = (options?: CreateCacheOptions): Cache => {
 	const wrap = async <T>(
 		key: string,
 		fnc: () => T | Promise<T>,
-		ttlOrOptions?: number | ((value: T) => number) | Partial<WrapOptionsRaw<T>>,
-		refreshThresholdParameter?: number | ((value: T) => number),
+		// The length of a rest parameter shows if the caller omitted the ttl.
+		...rest: [
+			ttlOrOptions?:
+				| CacheTtl
+				| ((value: T) => CacheTtl)
+				| Partial<WrapOptionsRaw<T>>,
+			refreshThreshold?: number | ((value: T) => number),
+		]
 	): Promise<T | StoredDataRaw<T>> => {
+		const [ttlOrOptions, refreshThresholdParameter] = rest;
 		const { ttl, refreshThreshold, raw } = isObject(ttlOrOptions)
 			? ttlOrOptions
 			: { ttl: ttlOrOptions, refreshThreshold: refreshThresholdParameter };
+		const hasTtl = isObject(ttlOrOptions)
+			? "ttl" in ttlOrOptions
+			: rest.length > 0;
+		const resolveWrapTtl = (value: T) =>
+			resolveTtl(hasTtl ? runIfFn(ttl, value) : omittedTtl, defaultTtl);
+		if (typeof ttl !== "function") {
+			// An incorrect ttl must fail before the cache calls the function.
+			resolveTtl(ttl, defaultTtl);
+		}
 
 		// Concurrent callers share this operation, so it always gives the full entry.
 		const read = async (scope?: WrapScope): Promise<KeyvValue<T>> => {
@@ -437,8 +474,7 @@ export const createCache = (options?: CreateCacheOptions): Cache => {
 			let rawData: StoredDataRaw<T> | undefined;
 			let i = 0;
 			let remainingTtl: number | undefined;
-			const resolveTtl = (result: T) => runIfFn(ttl, result) ?? options?.ttl;
-			const fill = (targets: Keyv[], value: T, ttl?: number) => {
+			const fill = (targets: Keyv[], value: T, ttl: number | undefined) => {
 				const write = () => set(targets, key, value, ttl);
 				return scope ? scope.write(write) : write().then(() => true);
 			};
@@ -462,11 +498,13 @@ export const createCache = (options?: CreateCacheOptions): Cache => {
 
 			if (value === undefined) {
 				const result = await fnc();
-				// biome-ignore lint/style/noNonNullAssertion: need to fix
-				const ttl = resolveTtl(result)!;
+				const ttl = resolveWrapTtl(result);
 				const done = fill(stores, result, ttl);
 				if (!scope || !nonBlocking) await done;
-				return { value: result, expires: Date.now() + ttl };
+				return {
+					value: result,
+					expires: toExpires(ttl ?? (stores[0].ttl || undefined)),
+				};
 			}
 
 			const shouldRefresh = lt(
@@ -480,10 +518,13 @@ export const createCache = (options?: CreateCacheOptions): Cache => {
 						const result = scope
 							? await fnc()
 							: await coalesceAsync(`+++${_cacheId}__${key}`, fnc);
+						const ttl = resolveWrapTtl(result);
+						// A deletion must reach each store. If not, a lower store gives the old value again.
+						const allStores = options?.refreshAllStores || isExpiredTtl(ttl);
 						const saved = await fill(
-							options?.refreshAllStores ? stores : stores.slice(0, i + 1),
+							allStores ? stores : stores.slice(0, i + 1),
 							result,
-							resolveTtl(result),
+							ttl,
 						);
 						if (saved) eventEmitter.emit("refresh", { key, value: result });
 					} catch (error) {
@@ -495,7 +536,7 @@ export const createCache = (options?: CreateCacheOptions): Cache => {
 			}
 
 			if (!shouldRefresh && i > 0) {
-				const done = fill(stores.slice(0, i), value, resolveTtl(value));
+				const done = fill(stores.slice(0, i), value, resolveWrapTtl(value));
 				if (!scope || !nonBlocking) await done;
 			}
 
@@ -529,10 +570,14 @@ export const createCache = (options?: CreateCacheOptions): Cache => {
 		get,
 		mget,
 		ttl,
-		set: async <T>(key: string, value: T, ttl?: number) =>
-			mutate(key, value, () => set(stores, key, value, ttl)),
-		mset: async <T>(list: Array<{ key: string; value: T; ttl?: number }>) =>
-			mset(stores, list),
+		// The length of a rest parameter shows if the caller omitted the ttl.
+		set: async <T>(key: string, value: T, ...rest: [ttl?: CacheTtl]) => {
+			const input: TtlInput = rest.length > 0 ? rest[0] : omittedTtl;
+			// A ttl that is `NaN` must fail before the first change.
+			const ttl = resolveTtl(input, defaultTtl);
+			return mutate(key, value, () => set(stores, key, value, ttl));
+		},
+		mset: async <T>(list: Array<CacheEntry<T>>) => mset(stores, list),
 		del: (key) => mutate(key, true, () => del(key)),
 		mdel,
 		clear,
@@ -546,3 +591,4 @@ export const createCache = (options?: CreateCacheOptions): Cache => {
 };
 
 export { type CacheManagerStore, KeyvAdapter } from "./keyv-adapter.js";
+export type { CacheTtl } from "./ttl.js";

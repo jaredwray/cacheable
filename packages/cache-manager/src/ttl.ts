@@ -1,0 +1,63 @@
+import type { Keyv } from "keyv";
+
+/**
+ * The time to live of a write in milliseconds. `undefined`, `null`, or `Infinity` gives no expiration
+ * time. Zero or a negative number deletes the key. If you omit the ttl, the write uses the default ttl.
+ */
+export type CacheTtl = number | null | undefined;
+
+/** Shows that the caller omitted the ttl. This is different from an explicit `undefined`. */
+export const omittedTtl = Symbol("omittedTtl");
+
+export type TtlInput = CacheTtl | typeof omittedTtl;
+
+/**
+ * Resolves the ttl of a write. `Infinity` is no expiration time. A result of zero or less means that
+ * the write must delete the key. `undefined` means that each store uses its own default.
+ * @throws {TypeError} If the ttl is `NaN`
+ */
+export const resolveTtl = (
+	ttl: TtlInput,
+	defaultTtl: number | undefined,
+): number | undefined => {
+	if (ttl === omittedTtl) {
+		return defaultTtl;
+	}
+
+	if (Number.isNaN(ttl)) {
+		throw new TypeError("The ttl must not be NaN.");
+	}
+
+	return ttl ?? Number.POSITIVE_INFINITY;
+};
+
+/** Tells if a write must delete the key. A Keyv instance can keep a value that has such a ttl. */
+export const isExpiredTtl = (ttl: number | undefined): boolean =>
+	ttl !== undefined && ttl <= 0;
+
+/**
+ * Gives the ttl argument for a store. A store that has its own default uses that default for
+ * `undefined`, thus it needs a value for no expiration time.
+ */
+export const toStoreTtl = (
+	ttl: number | undefined,
+	store: Keyv,
+): number | undefined => {
+	if (ttl !== Number.POSITIVE_INFINITY) {
+		return ttl;
+	}
+
+	if (store.ttl === undefined) {
+		return undefined;
+	}
+
+	// Only Keyv 5 has `generateIterator()`. It uses zero for no expiration time, and it sends
+	// `Infinity` to the storage adapter, where the write can fail.
+	return "generateIterator" in store ? 0 : ttl;
+};
+
+/** Gives the expiration time of a value that the cache writes now. */
+export const toExpires = (ttl: number | undefined): number | undefined =>
+	ttl === undefined || ttl === Number.POSITIVE_INFINITY
+		? undefined
+		: Date.now() + Math.max(0, ttl);
