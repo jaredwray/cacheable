@@ -111,13 +111,15 @@ function normalizeRequestHeaders(
 	return Object.fromEntries(new Headers(headers).entries());
 }
 
+// The time that the cache keeps a response with a lifetime of zero.
+const REVALIDATION_TTL = 24 * 60 * 60 * 1000;
+
 /**
- * Gives the ttl for a response and its policy. A response with a lifetime of zero stays in the cache,
- * because the next request must revalidate it. Thus the ttl is `null` and not zero.
+ * Gives the ttl for a response and its policy. The next request must revalidate a response with a
+ * lifetime of zero, thus the cache keeps it. The limit makes sure that it is not permanent.
  */
-function getPolicyTtl(policy: CachePolicy): number | null {
-	const ttl = policy.timeToLive();
-	return ttl > 0 ? ttl : null;
+function getPolicyTtl(policy: CachePolicy): number {
+	return policy.timeToLive() || REVALIDATION_TTL;
 }
 
 /**

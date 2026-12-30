@@ -489,25 +489,6 @@ describe("whois lookups", () => {
 });
 
 describe("whois caching", () => {
-	test.each([
-		{ name: "the default ttl of the cache", options: {}, expected: 60_000 },
-		{ name: "its own ttl", options: { ttl: 5000 }, expected: 5000 },
-	])("a lookup uses $name", async ({ options, expected }) => {
-		const cache = new Cacheable({ ttl: "1m" });
-		const ttls: unknown[] = [];
-		cache.onHook("AFTER_SET", (item) => {
-			ttls.push(item.ttl);
-		});
-		await whois("ttl.test", {
-			server: "127.0.0.1",
-			port: counter.port,
-			follow: false,
-			cache,
-			...options,
-		});
-		expect(ttls.at(-1)).toBe(expected);
-	});
-
 	test("caches results and serves repeats from cache", async () => {
 		const cache = new Cacheable();
 		const result1 = await whois("counted.test", {

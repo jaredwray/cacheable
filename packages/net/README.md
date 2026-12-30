@@ -51,6 +51,7 @@
   * [Standalone rdap](#standalone-rdap)
   * [RdapOptions](#rdapoptions)
   * [RdapResult](#rdapresult)
+  * [TTL of a Lookup](#ttl-of-a-lookup)
 * [DNS Lookups](#dns-lookups)
   * [Record Types](#record-types)
   * [DNS Cache Times](#dns-cache-times)
@@ -237,6 +238,7 @@ By default (`httpCachePolicy: true`) responses are cached according to [RFC 7234
 * Issues conditional requests with `If-None-Match` / `If-Modified-Since` when an entry needs revalidation
 * Processes `304 Not Modified` responses to refresh the cached entry and its TTL
 * Automatically revalidates stale entries
+* Keeps a response with a freshness lifetime of zero for a maximum of 24 hours, so that the next request can revalidate it
 
 ```javascript
 import { CacheableNet } from '@cacheable/net';
@@ -248,12 +250,14 @@ const net = new CacheableNet({ httpCachePolicy: true });
 const { data } = await net.get('https://api.example.com/data');
 ```
 
+The lifetime of a response is zero for `Cache-Control: no-cache`, for `max-age=0`, and when no header gives a lifetime. The next request sends the `ETag` or `Last-Modified` value of the response to the server. A `304 Not Modified` response starts the 24 hours again. The library does not store a response with `no-store`. The default `ttl` of the cache does not apply in this mode, but `maxTtl` does.
+
 # Simple Caching Mode
 
 Set `httpCachePolicy: false` to use simple key-based caching that ignores HTTP cache directives. In this mode the library:
 
 * Caches every successful GET response regardless of cache directives
-* Uses the default TTL from the `Cacheable` instance
+* Uses the default TTL from the `Cacheable` instance. Without a default, a response does not expire
 * Never revalidates cached entries
 * Coalesces concurrent identical misses so the origin is hit only once
 
@@ -493,7 +497,7 @@ const result = await whois('example.com', { cache });
 | `bootstrapPort` | `number` | `43` | TCP port of the bootstrap WHOIS server |
 | `caching` | `boolean` | `true` | Disable caching for this lookup when `false` |
 | `cache` | `Cacheable` | instance cache | Cache instance (standalone `whois` caches only when provided) |
-| `ttl` | `number \| string` | instance default | TTL override for the cached result |
+| `ttl` | `number \| string \| null` | instance default | [TTL override](#ttl-of-a-lookup) for the cached result |
 
 ## WhoisResult
 
@@ -596,7 +600,7 @@ const cached = await rdap('example.com', { cache });
 | `headers` | `Record<string, string>` | – | Additional request headers |
 | `caching` | `boolean` | `true` | Disable caching for this lookup when `false` |
 | `cache` | `Cacheable` | instance cache | Cache instance (standalone `rdap` caches only when provided) |
-| `ttl` | `number \| string` | instance default | TTL override for the cached result |
+| `ttl` | `number \| string \| null` | instance default | [TTL override](#ttl-of-a-lookup) for the cached result |
 
 ## RdapResult
 
@@ -609,6 +613,29 @@ type RdapResult = {
   data: Record<string, unknown>;  // the parsed RDAP object
 };
 ```
+
+## TTL of a Lookup
+
+The `ttl` option of `whois`, `whoisRaw`, and `rdap` has these rules:
+
+| `ttl` | Result |
+|-------|--------|
+| Omitted | The cache keeps the result for its default `ttl` |
+| Positive number, or a shorthand such as `'1h'` | The cache keeps the result for that time |
+| Zero or a negative number | The cache does not keep the result |
+| `undefined`, `null`, or `Infinity` | The result does not expire |
+| `NaN` | The lookup rejects with a `TypeError` before it uses the network |
+
+```javascript
+const net = new CacheableNet({ cache: { ttl: '1h' } });
+
+await net.whois('example.com'); // stays in the cache for 1 hour
+await net.whois('example.com', { ttl: '5m' }); // stays in the cache for 5 minutes
+await net.whois('example.com', { ttl: null }); // does not expire
+await net.whois('example.com', { ttl: 0 }); // does not stay in the cache
+```
+
+The `ttl` applies only when the lookup stores a new result. It does not change a result that is already in the cache. If a variable can be `undefined`, omit the property to use the default `ttl`.
 
 # DNS Lookups
 
@@ -668,7 +695,7 @@ const { records } = await net.dns('192.0.2.1', { type: 'PTR' });
 | Records with a TTL of zero | Not in the cache |
 | Other failures, for example a timeout | Not in the cache |
 
-The `ttl` option replaces the time for all records. It does not change `negativeTtl`.
+The `ttl` option replaces the time for all records. It does not change `negativeTtl`. If it is `undefined`, the TTL of the records applies.
 
 Different DNS servers can give different answers. The cache keeps the answers of each list of servers apart. The list is the `servers` option or the default servers of Node.js. Computers that share a cache thus share an answer only when they use the same servers.
 
@@ -807,7 +834,17 @@ Inherited from [`hookified`](https://npmjs.com/package/hookified): `on`, `once`,
 * **Stored entries**: Keyv 6 has no default namespace. Keyv 5 stored each key with the prefix `keyv:`. With a namespace and a `Map` store, the separator is now `::`. Thus `v3` does not find the responses that `v2` put in a persistent store. `v3` gets each response again and stores it. The `v2` entries stay in the store until they expire.
 * **Primary store failure**: When a read from the primary store fails, `v3` reads the secondary store. In `v2`, the request went to the network again.
 
-The functions and the types of `CacheableNet` do not change. Refer to [v2 to v3 Changes](https://github.com/jaredwray/cacheable/tree/main/packages/cacheable#v2-to-v3-changes) of `cacheable` for the changes in the `cache` property.
+* **`ttl` of `whois`, `whoisRaw`, and `rdap`**: A `ttl` of zero or less does not keep the result. In `v2`, the result did not expire with a `ttl` of `0`. An explicit `undefined` or `null` gives a result that does not expire. In `v2`, an explicit `undefined` used the default `ttl` of the cache. Refer to [TTL of a Lookup](#ttl-of-a-lookup).
+* **Responses with a lifetime of zero**: The cache keeps such a response for a maximum of 24 hours. In `v2`, the response did not expire.
+* **Default `ttl` of the cache**: The cache ignores a default of zero, a negative number, or `NaN`, and emits `warn` on `net.cache`.
+
+| `v2` | `v3` |
+|------|------|
+| `net.whois(query, { ttl: 0 })` | `net.whois(query, { ttl: null })` |
+| `net.rdap(query, { ttl: undefined })` | `net.rdap(query)` |
+| `new CacheableNet({ cache: { ttl: 0 } })` | `new CacheableNet()` |
+
+The other functions and types of `CacheableNet` do not change. Refer to [v2 to v3 Changes](https://github.com/jaredwray/cacheable/tree/main/packages/cacheable#v2-to-v3-changes) of `cacheable` for the changes in the `cache` property.
 
 # How to Contribute
 

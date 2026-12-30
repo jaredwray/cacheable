@@ -335,7 +335,7 @@ export async function dns<T extends DnsRecordType = "A">(
 
 			try {
 				const result = await runDns(query, type, options);
-				// A TTL of zero has no expiry in the cache, so do not store it.
+				// A result with a TTL of zero is not valid for a subsequent lookup.
 				if (result.ttl > 0) {
 					await cache.set(cacheKey, result, result.ttl);
 				}
