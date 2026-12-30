@@ -52,5 +52,8 @@ overrides:
   # The cli-highlight patch reads the parse5 8 adapter export.
   "parse5@>=5.0.0 <8.1.1": 8.1.1
   "parse5-htmlparser2-tree-adapter@>=6.0.0 <8.0.2": 8.0.2
+  # GHSA-wpgp-r9j3-rqqg. style-to-object 2.0.2 pins inline-style-parser 0.2.9.
+  # That pin cannot reach 0.2.11. This override selects the patched release.
+  inline-style-parser: 0.2.11
 patchedDependencies:
   cli-highlight@2.1.11: patches/cli-highlight@2.1.11.patch
