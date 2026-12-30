@@ -1,6 +1,7 @@
 import { Hookified, type HookifiedOptions } from "hookified";
 import type { Keyv } from "keyv";
 import { type MessageProvider, Qified } from "qified";
+import { resolveTtl, toKeyvTtl } from "./ttl.js";
 
 /**
  * Events emitted by CacheableSync
@@ -134,7 +135,13 @@ export class CacheableSync extends Hookified {
 				const data = message.data as CacheableSyncItem;
 				// Only process messages from other cache instances
 				if (data.cacheId !== cacheId) {
-					await storage.set(data.key, data.value, data.ttl);
+					// A `set` event without a ttl is a value with no expiration time.
+					const ttl = resolveTtl(data.ttl);
+					if (ttl > 0) {
+						await storage.set(data.key, data.value, toKeyvTtl(ttl, storage));
+					} else {
+						await storage.delete(data.key);
+					}
 				}
 			},
 		});

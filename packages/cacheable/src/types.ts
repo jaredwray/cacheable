@@ -1,6 +1,5 @@
 import type {
 	CacheableItem,
-	PerStoreTtl,
 	GetOrSetFunctionOptions as UtilsGetOrSetFunctionOptions,
 	WrapFunctionOptions as UtilsWrapFunctionOptions,
 } from "@cacheable/utils";
@@ -12,7 +11,29 @@ import type {
 } from "keyv";
 import type { CacheableSync, CacheableSyncOptions } from "./sync.js";
 
-export type { PerStoreTtl } from "@cacheable/utils";
+/**
+ * The time-to-live of a write: a number in milliseconds or a string such as `1s` or `1h`.
+ * `undefined`, `null`, or `Infinity` gives no expiration time. Zero or a negative number deletes the
+ * key. If you omit the ttl, the write uses the default ttl.
+ */
+export type CacheableTtl = number | string | null | undefined;
+
+/**
+ * A ttl for each store. A field that you omit uses the default ttl of that store. A field that is
+ * `undefined` or `null` gives no expiration time.
+ */
+export type PerStoreTtl = {
+	/** The ttl for the primary store. */
+	primary?: CacheableTtl;
+	/** The ttl for the secondary store. */
+	secondary?: CacheableTtl;
+};
+
+/** The payload of the `warn` event for a default ttl that is not valid. */
+export type CacheableWarning = {
+	message: string;
+	ttl: unknown;
+};
 
 /**
  * The raw entry of a key: the value and the expiry time in milliseconds since the Unix epoch.
@@ -37,7 +58,7 @@ export type GetOrSetFunctionOptions = Omit<
 	UtilsGetOrSetFunctionOptions,
 	"ttl"
 > & {
-	ttl?: number | string | PerStoreTtl;
+	ttl?: CacheableTtl | PerStoreTtl;
 	/**
 	 * Tags to associate with a newly computed entry for tag-based invalidation. Tags are only
 	 * applied when `getOrSet` stores a value after a cache miss.
@@ -52,7 +73,7 @@ export type GetOrSetFunctionOptions = Omit<
  * primary and secondary stores can be given different expirations for the wrapped value.
  */
 export type WrapFunctionOptions = Omit<UtilsWrapFunctionOptions, "ttl"> & {
-	ttl?: number | string | PerStoreTtl;
+	ttl?: CacheableTtl | PerStoreTtl;
 };
 
 export enum CacheableHooks {
@@ -69,6 +90,7 @@ export enum CacheableHooks {
 
 export enum CacheableEvents {
 	ERROR = "error",
+	WARN = "warn",
 	CACHE_HIT = "cache:hit",
 	CACHE_MISS = "cache:miss",
 }
@@ -94,9 +116,10 @@ export type CacheableOptions = {
 	/**
 	 * The time-to-live for the cacheable instance and will be used as the default value.
 	 * can be a number in milliseconds or a human-readable format such as `1s` for 1 second or `1h` for 1 hour
-	 * or undefined if there is no time-to-live.
+	 * or undefined if there is no time-to-live. The instance ignores zero, a negative number, or
+	 * `NaN`, and emits `warn`.
 	 */
-	ttl?: number | string;
+	ttl?: CacheableTtl;
 	/**
 	 * The maximum time-to-live for the cacheable instance. When set, any TTL that exceeds this value
 	 * is capped to maxTtl. Entries with no TTL will also be capped to maxTtl.
@@ -143,16 +166,17 @@ export type SetOptions = {
 	nonBlocking?: boolean;
 	/**
 	 * Time-to-live. If you set a number it is milliseconds, if you set a string it is a
-	 * human-readable format such as `1s` for 1 second or `1h` for 1 hour. Setting undefined means
-	 * that it will use the default time-to-live.
+	 * human-readable format such as `1s` for 1 second or `1h` for 1 hour. If you omit it, the value
+	 * gets the default time-to-live. `undefined`, `null`, or `Infinity` gives no expiration time.
+	 * Zero or a negative number deletes the key.
 	 *
 	 * You can also pass a per-store object to give each store its own TTL for this operation, such
-	 * as `{ primary: '10s', secondary: '5m' }`. Any field left undefined falls back to that store's
-	 * own default TTL resolution. This is useful for multi-layer caches where the in-memory primary
+	 * as `{ primary: '10s', secondary: '5m' }`. A field that you omit uses the default TTL of that
+	 * store. This is useful for multi-layer caches where the in-memory primary
 	 * and a distributed secondary should expire at different rates.
-	 * @type {number | string | PerStoreTtl}
+	 * @type {number | string | null | PerStoreTtl}
 	 */
-	ttl?: number | string | PerStoreTtl;
+	ttl?: CacheableTtl | PerStoreTtl;
 	/**
 	 * Tags to associate with the entry for tag-based invalidation. Invalidating any of these tags
 	 * via `invalidateTag` / `invalidateTags` makes the entry stale, causing the next `get` to treat
@@ -168,15 +192,15 @@ export type SetOptions = {
 export type CacheableSetItem = Omit<CacheableItem, "ttl"> & {
 	/**
 	 * Time-to-live. If you set a number it is milliseconds, if you set a string it is a
-	 * human-readable format such as `1s` for 1 second or `1h` for 1 hour. Setting undefined means
-	 * that it will use the default time-to-live.
+	 * human-readable format such as `1s` for 1 second or `1h` for 1 hour. If you omit it, the value
+	 * gets the default time-to-live. `undefined`, `null`, or `Infinity` gives no expiration time.
+	 * Zero or a negative number deletes the key.
 	 *
 	 * You can also pass a per-store object to give each store its own TTL for this item, such as
-	 * `{ primary: '10s', secondary: '5m' }`. Any field left undefined falls back to that store's own
-	 * default TTL resolution.
-	 * @type {number | string | PerStoreTtl}
+	 * `{ primary: '10s', secondary: '5m' }`. A field that you omit uses the default TTL of that store.
+	 * @type {number | string | null | PerStoreTtl}
 	 */
-	ttl?: number | string | PerStoreTtl;
+	ttl?: CacheableTtl | PerStoreTtl;
 	/**
 	 * Tags to associate with the entry for tag-based invalidation. Invalidating any of these tags
 	 * via `invalidateTag` / `invalidateTags` makes the entry stale, causing the next `get` to treat
@@ -192,7 +216,8 @@ export type CacheableSetItem = Omit<CacheableItem, "ttl"> & {
  * milliseconds or a shorthand string, applied to every store) or a per-store object
  * (`{ primary, secondary }`) so the primary and secondary stores expire at different rates. Any
  * assignment counts as an override (even assigning the value it already holds); a field omitted from
- * a per-store object falls back to that store's normal TTL resolution.
+ * a per-store object keeps the TTL that the caller gave for that store. An `undefined` or `null`
+ * TTL gives no expiration time, and zero or a negative number deletes the key.
  *
  * By the time `AFTER_SET` runs, `ttl` has been normalized to the effective **primary** TTL as a
  * number (the value written to the primary store, after `maxTtl` capping); the secondary store's
@@ -201,7 +226,7 @@ export type CacheableSetItem = Omit<CacheableItem, "ttl"> & {
 export type CacheableHookItem<T = unknown> = {
 	key: string;
 	value: T;
-	ttl?: number | string | PerStoreTtl;
+	ttl?: CacheableTtl | PerStoreTtl;
 	tags?: string[];
 };
 
@@ -230,7 +255,7 @@ export type CacheableAfterGetManyItem = {
 export type CacheableSecondarySetsPrimaryItem<T = unknown> = {
 	key: string;
 	value: T;
-	ttl?: number | string;
+	ttl?: CacheableTtl;
 };
 
 export type TakeOptions = {

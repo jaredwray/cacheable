@@ -329,7 +329,13 @@ export async function rdap(
 		}
 
 		const result = await runRdap(normalized, type, options, cache);
-		await cache.set(cacheKey, result, options.ttl);
+		if (options.ttl === undefined) {
+			// Omit the ttl to use the default ttl of the cache.
+			await cache.set(cacheKey, result);
+		} else {
+			await cache.set(cacheKey, result, options.ttl);
+		}
+
 		return result;
 	});
 }

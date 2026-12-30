@@ -1500,4 +1500,36 @@ describe("Fetch", () => {
 			expect(hits.get(path)).toBe(before + 1);
 		});
 	});
+
+	test("revalidates a response that has a lifetime of zero", async () => {
+		const ifNoneMatch: Array<string | undefined> = [];
+		const server = http.createServer((req, res) => {
+			ifNoneMatch.push(req.headers["if-none-match"]);
+			const headers = { etag: '"v1"', "cache-control": "max-age=0" };
+			if (req.headers["if-none-match"] === '"v1"') {
+				res.writeHead(304, headers).end();
+			} else {
+				res.writeHead(200, headers).end("body");
+			}
+		});
+		await new Promise<void>((resolve) => {
+			server.listen(0, "127.0.0.1", resolve);
+		});
+		try {
+			const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/`;
+			// The default ttl of the cache must not apply to a response with a policy.
+			const cache = new Cacheable({ ttl: 1 });
+			for (let index = 0; index < 3; index++) {
+				const response = await fetch(url, { cache });
+				expect(await response.text()).toBe("body");
+				await new Promise((resolve) => {
+					setTimeout(resolve, 5);
+				});
+			}
+
+			expect(ifNoneMatch).toEqual([undefined, '"v1"', '"v1"']);
+		} finally {
+			server.close();
+		}
+	});
 });
