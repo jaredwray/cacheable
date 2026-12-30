@@ -41,7 +41,26 @@ A special thanks to [Tim Phan](https://github.com/timphandev) who took `cache-ma
   * The adapter adds the namespace of Keyv to each key as `namespace:key`, as Keyv 5 did. To read the entries that `v7` wrote with no explicit namespace, set `namespace: 'keyv'` on the Keyv instance.
   * The `opts` property is removed.
 
-`set()`, `mset()`, and `wrap()` remove the key when the time to live is below zero. In `v7`, Keyv 5 gave such an entry an expiry time in the past. Keyv 6 itself gives no expiry to such an entry.
+`v8` also changes the [rules for the `ttl`](#default-ttl-and-ttl-on-a-write):
+
+* **`ttl` of `0` on a write**: The cache deletes the key from each store. In `v7`, the value did not expire. To keep a value with no expiry time, use `null`.
+* **Negative `ttl` on a write**: The cache deletes the key. In `v7`, the entry got an expiry time in the past.
+* **Explicit `undefined` or `null` on a write**: The value does not expire. In `v7`, it got the default `ttl`. To get the default, omit the argument or the property. This also applies to the value that a `ttl` function in `wrap()` returns.
+* **`wrap(key, fn, undefined, refreshThreshold)`**: The value does not expire, thus the cache does not refresh it. To get the default `ttl`, use `wrap(key, fn, { refreshThreshold })`.
+* **`NaN` on a write**: `set()`, `mset()`, and `wrap()` reject with a `TypeError` and do not change the stores.
+* **Default `ttl` of `0`, a negative number, or `NaN`**: `createCache()` ignores the value and emits `warn`. Each write with no `ttl` then uses the default `ttl` of the store.
+* **Background refresh in `wrap()`**: If the `ttl` of the new value is zero or less, the cache deletes the key from each store, also when `refreshAllStores` is `false`.
+* **`mset()` result**: An entry in the result has no `ttl` property when no `ttl` applies. An explicit `undefined` or `null` stays in the entry.
+* **`wrap()` with `raw: true`**: For a new value with no expiry time, `expires` is `undefined`. In `v7`, it was `NaN`.
+
+| `v7` | `v8` |
+|---|---|
+| `cache.set('key', 'value', 0)` | `cache.set('key', 'value', null)` |
+| `cache.set('key', 'value', undefined)` | `cache.set('key', 'value')` |
+| `cache.mset([{ key, value, ttl: 0 }])` | `cache.mset([{ key, value, ttl: null }])` |
+| `cache.wrap('key', fn, { ttl: 0 })` | `cache.wrap('key', fn, { ttl: null })` |
+| `cache.wrap('key', fn, undefined, 3000)` | `cache.wrap('key', fn, { refreshThreshold: 3000 })` |
+| `createCache({ ttl: 0 })` | `createCache()` |
 
 # Migration from v6 to v7
 
@@ -132,6 +151,7 @@ If you are looking for older documentation you can find it here:
 * [Quick start](#quick-start)
 * [Using `CacheableMemory` or `lru-cache` as storage adapter](#using-cacheablememory-or-lru-cache-as-storage-adapter)
 * [Options](#options)
+  * [Default ttl and ttl on a Write](#default-ttl-and-ttl-on-a-write)
 * [Methods](#methods)
   * [.set](#set)
   * [.mset](#mset)
@@ -147,6 +167,7 @@ If you are looking for older documentation you can find it here:
   * [.set](#set)
   * [.del](#del)
   * [.clear](#clear)
+  * [.warn](#warn)
   * [.refresh](#refresh)
 * [Properties](#properties)
   * [.cacheId](#cacheId)
@@ -270,7 +291,7 @@ const cache = createCache({ stores: [keyv] });
 - **stores**?: Keyv[]
 
     List of Keyv instance. Please refer to the [Keyv document](https://keyv.org/docs/#3.-create-a-new-keyv-instance) for more information.
-- **ttl**?: number - Default time to live in milliseconds.
+- **ttl**?: number | null - [Default time to live](#default-ttl-and-ttl-on-a-write) in milliseconds.
 
     The time to live in milliseconds. This is the maximum amount of time that an item can be in the cache before it is removed.
 - **refreshThreshold**?: number | (value:T) => number - Default refreshThreshold in milliseconds. You can also provide a function that will return the refreshThreshold based on the value.
@@ -306,6 +327,38 @@ const cache = createCache({ stores: [keyv] });
 
     Unique identifier for the cache instance. This is primarily used to not have conflicts when using `wrap` with multiple cache instances.
 
+## Default ttl and ttl on a Write
+
+The same value has a different result as the default `ttl` of `createCache()` and as the `ttl` of a write:
+
+| Input | Default `ttl` | `ttl` on a write |
+|---|---|---|
+| Omitted | No default | Uses the default of the cache, and then the default of each store |
+| Positive number | Sets the default in milliseconds | Stores the value for that time |
+| `0` or a negative number | Ignores the value and emits `warn` | Deletes the key from each store |
+| `undefined`, `null`, or `Infinity` | No default | Stores the value with no expiry time |
+| `NaN` | Ignores the value and emits `warn` | Rejects with a `TypeError` and does not change the stores |
+
+These rules apply to `set()`, `mset()`, and `wrap()`, and to the value that a `ttl` function in `wrap()` returns:
+
+```ts
+const cache = createCache({ ttl: 60000 });
+await cache.set('key', 'value'); // gets the default ttl of 1 minute
+await cache.set('key', 'value', 5000); // expires after 5 seconds
+await cache.set('key', 'value', null); // does not expire
+await cache.set('key', 'value', deadline - Date.now()); // deletes the key if the deadline is in the past
+```
+
+An omitted `ttl` is different from an explicit `undefined`. Do not send a variable that can be `undefined` if you want the default:
+
+```ts
+await cache.set('key', 'value', options.ttl); // does not expire if options.ttl is undefined
+await cache.wrap('key', fn, undefined, 3000); // does not expire
+await cache.wrap('key', fn, { refreshThreshold: 3000 }); // gets the default ttl
+```
+
+Keyv gives no expiry time to the storage adapter for a value with no expiry time. If the storage adapter has its own default, for example `new KeyvCacheableMemory({ ttl: 60000 })`, it then uses that default. To use `null`, set the default on `createCache()` or on the Keyv instance.
+
 # Methods
 ## set
 `set(key, value, [ttl]): Promise<value>`
@@ -317,7 +370,12 @@ await cache.set('key-1', 'value 1')
 
 // expires after 5 seconds
 await cache.set('key 2', 'value 2', 5000)
+
+// deletes the key
+await cache.set('key 2', 'value 2', 0)
 ```
+A `ttl` of zero or less [deletes the key](#default-ttl-and-ttl-on-a-write).
+
 See unit tests in [`test/set.test.ts`](./test/set.test.ts) for more information.
 
 ## mset
@@ -332,6 +390,7 @@ await cache.mset([
   { key: 'key-2', value: 'value 2', ttl: 5000 },
 ]);
 ```
+The [rules for the `ttl`](#default-ttl-and-ttl-on-a-write) apply to each entry. If a key is in more than one entry, the last entry wins.
 
 ## get
 `get(key): Promise<value>`
@@ -442,6 +501,8 @@ Alternatively, with optional parameters as options object supporting a `raw` par
 
 `wrap(key, fn: async () => value, { ttl?: number, refreshThreshold?: number, raw?: true }): Promise<value>`
 
+The `ttl` can be a number or a function `(value: T) => number`. The [rules for the `ttl`](#default-ttl-and-ttl-on-a-write) apply to the two forms.
+
 Wraps a function in cache. The first time the function is run, its results are stored in cache so subsequent calls retrieve from cache instead of calling the function.
 
 If `refreshThreshold` is set and the remaining TTL is less than `refreshThreshold`, the system will update the value asynchronously. In the meantime, the system will return the old value until expiration. You can also provide a function that will return the refreshThreshold based on the value `(value:T) => number`.
@@ -546,6 +607,15 @@ cache.on('clear', (error) => {
   if (error) {
     // ... do something ...
   }
+})
+```
+
+## warn
+Fired when `createCache()` ignores a [default `ttl`](#default-ttl-and-ttl-on-a-write) of zero, a negative number, or `NaN`. The event occurs after `createCache()` returns, thus you can add a listener first.
+
+```ts
+cache.on('warn', ({ message, ttl }) => {
+	// ... do something ...
 })
 ```
 
