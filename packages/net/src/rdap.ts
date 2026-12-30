@@ -1,6 +1,7 @@
 import { coalesceAsync } from "@cacheable/utils";
-import type { Cacheable } from "cacheable";
+import type { Cacheable, CacheableTtl } from "cacheable";
 import { type FetchOptions, fetch } from "./fetch.js";
+import { assertTtl, setWithTtl } from "./ttl.js";
 import {
 	detectQueryType,
 	normalizeWhoisQuery,
@@ -59,8 +60,12 @@ export type RdapOptions = {
 	caching?: boolean;
 	/** The cache instance. The standalone {@link rdap} caches only when this is provided. */
 	cache?: Cacheable;
-	/** An optional TTL override for cached results (milliseconds or shorthand). */
-	ttl?: number | string;
+	/**
+	 * A TTL that replaces the default TTL of the cache (milliseconds or shorthand). Omit the property to use
+	 * the default. With `undefined`, `null`, or `Infinity`, the result does not expire. With zero or a
+	 * negative value, the cache does not keep the result.
+	 */
+	ttl?: CacheableTtl;
 };
 
 /**
@@ -314,6 +319,8 @@ export async function rdap(
 		return runRdap(normalized, type, options, undefined);
 	}
 
+	assertTtl(options);
+
 	// Include every option that changes the result so a lookup against one
 	// server/bootstrap/headers never serves a cache hit meant for another.
 	const cacheKey = `rdap:${normalized}:${JSON.stringify({
@@ -329,13 +336,7 @@ export async function rdap(
 		}
 
 		const result = await runRdap(normalized, type, options, cache);
-		if (options.ttl === undefined) {
-			// Omit the ttl to use the default ttl of the cache.
-			await cache.set(cacheKey, result);
-		} else {
-			await cache.set(cacheKey, result, options.ttl);
-		}
-
+		await setWithTtl(cache, cacheKey, result, options);
 		return result;
 	});
 }
