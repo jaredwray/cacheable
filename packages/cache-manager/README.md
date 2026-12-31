@@ -50,6 +50,7 @@ A special thanks to [Tim Phan](https://github.com/timphandev) who took `cache-ma
 * **`NaN` on a write**: `set()`, `mset()`, and `wrap()` reject with a `TypeError` and do not change the stores.
 * **Default `ttl` of `0`, a negative number, or `NaN`**: `createCache()` ignores the value and emits `warn`. Each write with no `ttl` then uses the default `ttl` of the store.
 * **Background refresh in `wrap()`**: If the `ttl` of the new value is zero or less, the cache deletes the key from each store, also when `refreshAllStores` is `false`.
+* **Copy from a lower store in `wrap()`**: The copy does not live longer than the value in the lower store. In `v7`, the copy got the full `ttl`.
 * **`mset()` result**: An entry in the result has no `ttl` property when no `ttl` applies. An explicit `undefined` or `null` stays in the entry.
 * **`wrap()` with `raw: true`**: For a new value with no expiry time, `expires` is `undefined`. In `v7`, it was `NaN`.
 
@@ -504,6 +505,8 @@ Alternatively, with optional parameters as options object supporting a `raw` par
 The `ttl` can be a number or a function `(value: T) => number`. The [rules for the `ttl`](#default-ttl-and-ttl-on-a-write) apply to the two forms.
 
 Wraps a function in cache. The first time the function is run, its results are stored in cache so subsequent calls retrieve from cache instead of calling the function.
+
+If `wrap` finds the value only in a lower store, it copies the value to the upper stores. The copy gets the shorter of the `ttl` and the time that the value has left in the lower store. If you omit the `ttl`, the default applies.
 
 If `refreshThreshold` is set and the remaining TTL is less than `refreshThreshold`, the system will update the value asynchronously. In the meantime, the system will return the old value until expiration. You can also provide a function that will return the refreshThreshold based on the value `(value:T) => number`.
 
