@@ -331,6 +331,12 @@ describe("ttl in wrap()", () => {
 			upper: () => new Keyv({ store: new KeyvCacheableMemory({ ttl: "1s" }) }),
 			expected: 1000,
 		},
+		{
+			name: "a default in the storage adapter that is not a time",
+			upper: () =>
+				new Keyv({ store: new KeyvCacheableMemory({ ttl: "not a time" }) }),
+			expected: 3000,
+		},
 	])(
 		"a copy with no ttl in an upper store with $name lives for $expected ms",
 		async ({ upper, expected }) => {

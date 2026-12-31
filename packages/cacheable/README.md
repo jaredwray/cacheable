@@ -273,6 +273,12 @@ ttl = set at the function ?? storage adapter ttl ?? cacheable ttl
 
 This means that if you set a TTL at the function level it will override the storage adapter TTL and the cacheable TTL. If you do not set a TTL at the function level it will use the storage adapter TTL and then the cacheable TTL. If you do not set a TTL at all it will use the default TTL of `undefined` which is disabled. An explicit `undefined` or `null` is a TTL at the function level. It gives no expiration time.
 
+When a value goes from the secondary store to the primary store, the copy gets the shortest of these times:
+
+* The time that the value has left in the secondary store.
+* The default TTL of the primary store, or the cacheable TTL if the primary store has no default. If the two have no TTL, the default TTL of the storage adapter applies, for example `new KeyvCacheableMemory({ ttl: '1m' })`.
+* The [`maxTtl`](#maximum-time-to-live-maxttl) of the instance.
+
 # Per-Store TTL per Operation
 
 When you override the `ttl` on an operation it normally applies to both the primary and secondary stores. If you want each store to expire at a different rate for that specific key, pass a per-store object as the `ttl` with `primary` and/or `secondary` fields. Each field accepts a number in milliseconds or a [shorthand string](#shorthand-for-time-to-live-ttl).
@@ -787,6 +793,7 @@ You can set a `maxTtl` option to enforce an upper bound on any TTL in the cache.
 - The default TTL is still respected if it is within the `maxTtl` limit.
 - The `maxTtl` is enforced on both primary and secondary stores.
 - A TTL set by a [`BEFORE_SET` hook](#overriding-the-ttl-in-a-before_set-hook) is also capped, per store.
+- The copy of a secondary value in the primary store is also capped, with the TTL that a `BEFORE_SECONDARY_SETS_PRIMARY` hook sets.
 
 This is useful when you want to guarantee that no cache entry lives longer than a certain duration, regardless of what TTL is passed to individual `set()` calls or set by a hook.
 
@@ -1175,6 +1182,7 @@ Version 3 also changes the [rules for the `ttl`](#default-ttl-and-ttl-on-a-write
 * **`wrap()` and `getOrSet()` with no `ttl`**: Each write uses the default `ttl` of that time. In version 2, they used the default from the time of the call, and that default replaced the default of the store.
 * **Synchronization**: A value with no expiration time gets no expiration time in the other instances. In version 2, it got the default `ttl` of their primary store.
 * **Reads during a write or a deletion**: `Cacheable` does not copy a value from the secondary store to the primary store while a write or a deletion of the same key is not complete. In version 2, such a read could put the old value in the primary store again.
+* **Copies from the secondary store**: `maxTtl` limits the copy in the primary store, also if a `BEFORE_SECONDARY_SETS_PRIMARY` hook sets the `ttl`. The copy also does not live longer than the default `ttl` of the primary storage adapter, if no other default applies. In version 2, the copy could live for the full time that the value had left. The `BEFORE_SECONDARY_SETS_PRIMARY` and `AFTER_GET` hooks get this shorter `ttl`.
 * **Types**: The new type `CacheableTtl` is `number | string | null | undefined`. The fields of `PerStoreTtl` and the `ttl` of a hook item have this type.
 
 | Version 2 | Version 3 |

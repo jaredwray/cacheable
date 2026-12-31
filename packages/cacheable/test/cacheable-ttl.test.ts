@@ -4,6 +4,7 @@ import {
 	Cacheable,
 	CacheableEvents,
 	CacheableHooks,
+	CacheableMemory,
 	type CacheableOptions,
 	CacheableSync,
 	CacheableSyncEvents,
@@ -11,6 +12,7 @@ import {
 	type CacheableWarning,
 	createKeyv,
 	Keyv,
+	KeyvCacheableMemory,
 	type StoredDataRaw,
 } from "../src/index.js";
 
@@ -389,6 +391,112 @@ describe("copies from the secondary store", () => {
 			expect(await readStore(cache.primary)).toBe(expected);
 		},
 	);
+
+	const copyLimits: Array<{
+		name: string;
+		options: () => CacheableOptions;
+		ttl: number | null;
+		expected: number;
+	}> = [
+		{
+			name: "a shorter default of the storage adapter",
+			options: () => ({ primary: new KeyvCacheableMemory({ ttl: 1000 }) }),
+			ttl: 5000,
+			expected: 1000,
+		},
+		{
+			name: "a shorter default string of createKeyv()",
+			options: () => ({ primary: createKeyv({ ttl: "1s" }) }),
+			ttl: 5000,
+			expected: 1000,
+		},
+		{
+			name: "a shorter default of a CacheableMemory store",
+			options: () => ({
+				primary: new Keyv({ store: new CacheableMemory({ ttl: 1000 }) }),
+			}),
+			ttl: 5000,
+			expected: 1000,
+		},
+		{
+			name: "a longer default of the storage adapter",
+			options: () => ({ primary: new KeyvCacheableMemory({ ttl: 5000 }) }),
+			ttl: 1000,
+			expected: 1000,
+		},
+		{
+			name: "the default of the storage adapter for a value with no expiry",
+			options: () => ({ primary: new KeyvCacheableMemory({ ttl: 1000 }) }),
+			ttl: null,
+			expected: 1000,
+		},
+		{
+			name: "the default of the cache before the default of the storage adapter",
+			options: () => ({
+				primary: new KeyvCacheableMemory({ ttl: 1000 }),
+				ttl: 3000,
+			}),
+			ttl: 5000,
+			expected: 3000,
+		},
+		{
+			name: "maxTtl",
+			options: () => ({ maxTtl: 1000 }),
+			ttl: 5000,
+			expected: 1000,
+		},
+		{
+			name: "maxTtl for a value with no expiry",
+			options: () => ({ maxTtl: 1000 }),
+			ttl: null,
+			expected: 1000,
+		},
+		{
+			name: "a default of the storage adapter that is shorter than maxTtl",
+			options: () => ({
+				primary: new KeyvCacheableMemory({ ttl: 1000 }),
+				maxTtl: 3000,
+			}),
+			ttl: null,
+			expected: 1000,
+		},
+	];
+
+	const copyReads: Record<string, (cache: Cacheable) => Promise<unknown>> = {
+		"get()": async (cache) => cache.get("key"),
+		"getMany()": async (cache) => cache.getMany(["key"]),
+	};
+
+	test.each(
+		copyLimits.flatMap((limit) =>
+			Object.keys(copyReads).flatMap((read) =>
+				[false, true].map((nonBlocking) => ({ ...limit, read, nonBlocking })),
+			),
+		),
+	)(
+		"$name limits the copy of $read (nonBlocking: $nonBlocking)",
+		async ({ options, ttl, expected, read, nonBlocking }) => {
+			const cache = createCache({ ...options(), nonBlocking });
+			// A different instance can write a value with a longer ttl to a shared secondary store.
+			await cache.secondary?.set("key", "value", ttl ?? undefined);
+			await copyReads[read](cache);
+			await nextTask();
+			vi.setSystemTime(Date.now() + expected - 1);
+			expect(await cache.primary.get("key")).toBe("value");
+			vi.setSystemTime(Date.now() + 2);
+			expect(await cache.primary.get("key")).toBeUndefined();
+		},
+	);
+
+	test("maxTtl limits the ttl that a hook sets for a copy", async () => {
+		const cache = createCache({ maxTtl: 1000 });
+		cache.onHook(CacheableHooks.BEFORE_SECONDARY_SETS_PRIMARY, (item) => {
+			item.ttl = 5000;
+		});
+		await cache.secondary?.set("key", "value");
+		await cache.get("key");
+		expect(await readStore(cache.primary)).toBe(1000);
+	});
 
 	test.each([
 		{ ttl: 0, expected: "missing" },

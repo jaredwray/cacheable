@@ -1,3 +1,4 @@
+import type { Keyv } from "keyv";
 import { shorthandToMilliseconds } from "../src/shorthand-time.js";
 
 /**
@@ -104,4 +105,31 @@ export function calculateTtlFromExpiration(
 	}
 
 	return ttlFromExpires;
+}
+
+type TtlSource = { ttl?: number | string; store?: TtlSource } | undefined;
+
+/**
+ * Gives the default ttl that the storage adapter of a Keyv instance has. This is not the default ttl of
+ * the Keyv instance. Keyv does not know the default of the adapter, and a ttl on a write replaces it.
+ * The function reads the `ttl` property of the adapter and of the store in that adapter. For example,
+ * `KeyvCacheableMemory` keeps the ttl in its own `store`.
+ * @param keyv - The Keyv instance
+ * @returns {number | undefined} The ttl in milliseconds, or `undefined` if the adapter has no default
+ * ttl or if its `ttl` is not a time.
+ */
+export function getAdapterDefaultTtl(keyv: Keyv): number | undefined {
+	const adapter = keyv.store as TtlSource;
+	for (const source of [adapter, adapter?.store]) {
+		try {
+			const ttl = shorthandToMilliseconds(source?.ttl);
+			if (ttl !== undefined && ttl > 0) {
+				return ttl;
+			}
+		} catch {
+			// The `ttl` of a different type of adapter can be a string that is not a time.
+		}
+	}
+
+	return undefined;
 }
