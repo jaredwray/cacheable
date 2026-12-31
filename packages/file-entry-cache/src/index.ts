@@ -34,7 +34,7 @@ export type FileEntryCacheOptions = {
 	hashAlgorithm?: string;
 	/** Current working directory for resolving relative paths (default: process.cwd()) */
 	cwd?: string;
-	/** Restrict file access to within cwd boundaries (default: true) */
+	/** Throw an error for a relative path that goes out of cwd (default: false) */
 	restrictAccessToCwd?: boolean;
 	/** Whether to use absolute path as cache key (default: false) */
 	useAbsolutePathAsKey?: boolean;

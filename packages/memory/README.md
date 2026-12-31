@@ -589,6 +589,12 @@ Version 3 uses [Keyv](https://keyv.org) version 6. These changes apply to `KeyvC
 * **Hooks of the store**: When Keyv gives an expiry time, the `ttl` of each item in the `BEFORE_SET`, `AFTER_SET`, `BEFORE_SET_MANY`, and `AFTER_SET_MANY` hooks of `CacheableMemory` is an object of the form `{ expire }`. In version 2, it was a number.
 * **`CacheableMemory.setMany()`**: The `ttl` of an item can now be a `SetOptions` object, as in `set()`.
 
+Version 3 also changes the default [store hashing](#cacheablememory-store-hashing) of `CacheableMemory`:
+
+* **Default `storeHashSize`**: The default is `1`. In version 2, it was `16`. The cache now uses one `Map` object and calculates no hash for a key, thus each operation is faster. The exported `defaultStoreHashSize` constant has the same change.
+* **Maximum number of keys**: One `Map` object holds a maximum of `16,777,216 (2^24) keys`. To store more keys, set `storeHashSize`, for example to `16`.
+* **Sequence of `keys` and `items`**: By default, the sequence is the sequence in which you first set each key. In version 2, a hash of each key set the sequence.
+
 Version 3 also changes the [rules for the `ttl`](#default-ttl-and-ttl-on-a-write) of `CacheableMemory`:
 
 * **`ttl` of `0` on a write**: The cache deletes the key. In version 2, the value did not expire. To keep a value with no expiration time, use `null`.
