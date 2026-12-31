@@ -1,6 +1,8 @@
+import { Keyv, KeyvMemoryAdapter } from "keyv";
 import { describe, expect, test } from "vitest";
 import {
 	calculateTtlFromExpiration,
+	getAdapterDefaultTtl,
 	getCascadingTtl,
 	getTtlFromExpires,
 	resolvePerStoreTtl,
@@ -102,5 +104,26 @@ describe("TTL utilities", () => {
 			primary: undefined,
 			secondary: 10_000,
 		});
+	});
+
+	test.each([
+		{ ttl: 1000, expected: 1000 },
+		{ ttl: "1s", expected: 1000 },
+		{ ttl: undefined, expected: undefined },
+		{ ttl: 0, expected: undefined },
+		{ ttl: "not a time", expected: undefined },
+	])(
+		"getAdapterDefaultTtl should return $expected for the ttl $ttl",
+		({ ttl, expected }) => {
+			// Keyv puts a store that is similar to a Map in its own adapter.
+			const wrapped = new Keyv({ store: Object.assign(new Map(), { ttl }) });
+			expect(getAdapterDefaultTtl(wrapped)).toBe(expected);
+			const adapter = Object.assign(new KeyvMemoryAdapter(new Map()), { ttl });
+			expect(getAdapterDefaultTtl(new Keyv({ store: adapter }))).toBe(expected);
+		},
+	);
+
+	test("getAdapterDefaultTtl should ignore the default ttl of the Keyv instance", () => {
+		expect(getAdapterDefaultTtl(new Keyv({ ttl: 1000 }))).toBeUndefined();
 	});
 });

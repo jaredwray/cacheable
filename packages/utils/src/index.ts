@@ -66,6 +66,7 @@ export {
 export type { PerStoreTtl } from "./ttl.js";
 export {
 	calculateTtlFromExpiration,
+	getAdapterDefaultTtl,
 	getCascadingTtl,
 	getTtlFromExpires,
 	resolvePerStoreTtl,

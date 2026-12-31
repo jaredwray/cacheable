@@ -445,6 +445,18 @@ const secondaryTtl = 1000 * 60; // 1 minute
 const ttl = getCascadingTtl(cacheableTtl, primaryTtl, secondaryTtl);
 ```
 
+You can use `getAdapterDefaultTtl` to get the default TTL that the storage adapter of a Keyv instance has. A TTL on a write replaces this default. The result is `undefined` if the adapter has no default TTL:
+
+```typescript
+import { getAdapterDefaultTtl } from '@cacheable/utils';
+import { KeyvCacheableMemory } from '@cacheable/memory';
+import { Keyv } from 'keyv';
+
+const keyv = new Keyv({ store: new KeyvCacheableMemory({ ttl: '1m' }) });
+const ttl = getAdapterDefaultTtl(keyv);
+console.log(ttl); // 60000
+```
+
 # Run if Function Helper
 
 The `runIfFn` utility function provides a convenient way to conditionally execute functions or return values based on whether the input is a function or not. This pattern is commonly used in UI libraries and configuration systems where values can be either static or computed.

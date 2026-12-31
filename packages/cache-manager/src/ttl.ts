@@ -1,4 +1,4 @@
-import { shorthandToMilliseconds } from "@cacheable/utils";
+import { getAdapterDefaultTtl } from "@cacheable/utils";
 import type { Keyv } from "keyv";
 
 /**
@@ -57,24 +57,6 @@ export const toStoreTtl = (
 	return "generateIterator" in store ? 0 : ttl;
 };
 
-type TtlSource = { ttl?: number | string; store?: TtlSource } | undefined;
-
-/**
- * Gives the default ttl of a store, or `Infinity` if it has no default. A storage adapter can have the
- * default. `KeyvCacheableMemory` keeps it in its own `store`, and it can be a string such as `1h`.
- */
-const getStoreDefaultTtl = (store: Keyv): number => {
-	const adapter = store.store as TtlSource;
-	for (const source of [store as TtlSource, adapter, adapter?.store]) {
-		const ttl = shorthandToMilliseconds(source?.ttl);
-		if (ttl !== undefined && ttl > 0) {
-			return ttl;
-		}
-	}
-
-	return Number.POSITIVE_INFINITY;
-};
-
 /**
  * Gives the ttl for a copy of a value from a lower store. The copy must not live longer than the
  * value in the lower store. A shorter ttl, or a shorter default of the upper store, stays.
@@ -83,7 +65,12 @@ export const toCopyTtl = (
 	ttl: number | undefined,
 	remainingTtl: number,
 	store: Keyv,
-): number => Math.min(ttl ?? getStoreDefaultTtl(store), remainingTtl);
+): number =>
+	Math.min(
+		ttl ??
+			(store.ttl || getAdapterDefaultTtl(store) || Number.POSITIVE_INFINITY),
+		remainingTtl,
+	);
 
 /** Gives the expiration time of a value that the cache writes now. */
 export const toExpires = (ttl: number | undefined): number | undefined =>

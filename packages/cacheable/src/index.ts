@@ -5,6 +5,7 @@ import {
 	CacheTags,
 	type GetOrSetKey,
 	type GetOrSetOptions,
+	getAdapterDefaultTtl,
 	getOrSet,
 	HashAlgorithm,
 	hash,
@@ -1710,7 +1711,11 @@ export class Cacheable extends Hookified {
 				primary,
 				setItem.key,
 				setItem.value,
-				this.resolveStoreTtl(setItem.ttl, primary, "primary"),
+				// A hook can set a ttl that is more than `maxTtl`.
+				Math.min(
+					this.resolveStoreTtl(setItem.ttl, primary, "primary"),
+					resolveTtl(this._maxTtl),
+				),
 			);
 		} finally {
 			this.finishPrimaryBackfill(controller);
@@ -1730,8 +1735,8 @@ export class Cacheable extends Hookified {
 	}
 
 	/**
-	 * Gives the ttl for the copy of a secondary value in the primary store: the shorter of the default
-	 * ttl and the time that the secondary value has left.
+	 * Gives the ttl for the copy of a secondary value in the primary store: the shortest of the default
+	 * ttl, the time that the secondary value has left, and `maxTtl`.
 	 * @param expires - The expiration time of the secondary value
 	 * @returns The ttl in milliseconds. Zero or less means that the secondary value expired after the read.
 	 */
@@ -1740,7 +1745,18 @@ export class Cacheable extends Hookified {
 			expires === undefined || expires === null
 				? Number.POSITIVE_INFINITY
 				: expires - Date.now();
-		return Math.min(this.resolveDefaultTtl(this._primary), remaining);
+		const defaultTtl = this.resolveDefaultTtl(this._primary);
+		const ttl = Math.min(defaultTtl, remaining, resolveTtl(this._maxTtl));
+		if (
+			defaultTtl !== Number.POSITIVE_INFINITY ||
+			ttl === Number.POSITIVE_INFINITY
+		) {
+			return ttl;
+		}
+
+		// The storage adapter applies its own default only if the write has no ttl. This write has a
+		// ttl, thus it must not be longer than that default.
+		return Math.min(ttl, getAdapterDefaultTtl(this._primary) ?? ttl);
 	}
 
 	/**
