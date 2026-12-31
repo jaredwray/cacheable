@@ -96,15 +96,55 @@ describe("path sanitization with restrictAccessToCwd", () => {
 		expect(subDir).toBe(path.normalize(path.join(safeDir, "subdir/file.js")));
 	});
 
-	test("should handle absolute paths regardless of restrictAccessToCwd", () => {
+	test("should block an absolute path out of cwd when restrictAccessToCwd is true", () => {
 		const cache = new FileEntryCache({
 			cwd: safeDir,
 			restrictAccessToCwd: true,
 		});
+		const siblingDir = `${safeDir}-other`;
+		fs.mkdirSync(siblingDir);
+		fs.writeFileSync(path.join(siblingDir, "file.js"), "// sibling");
 
-		// Absolute paths bypass the check as they don't use cwd
-		const absolutePath = "/absolute/path/file.txt";
-		expect(cache.getAbsolutePath(absolutePath)).toBe(absolutePath);
+		for (const filePath of [
+			path.join(testBaseDir, "sensitive.txt"),
+			path.join(siblingDir, "file.js"),
+			`${safeDir}${path.sep}..${path.sep}sensitive.txt`,
+			testBaseDir,
+		]) {
+			expect(() => cache.getFileDescriptor(filePath), filePath).toThrowError(
+				/Path traversal attempt blocked/,
+			);
+		}
+
+		expect(cache.cache.keys()).toEqual([]);
+	});
+
+	test("should read an absolute path in cwd when restrictAccessToCwd is true", () => {
+		const cache = new FileEntryCache({
+			cwd: safeDir,
+			restrictAccessToCwd: true,
+		});
+		const filePath = path.join(safeDir, "allowed.js");
+
+		const descriptor = cache.getFileDescriptor(filePath);
+		expect(descriptor.err).toBeUndefined();
+		expect(descriptor.key).toBe(filePath);
+		expect(descriptor.meta.size).toBe(12);
+	});
+
+	test.each([
+		["a root directory", () => path.parse(safeDir).root],
+		["a trailing separator", () => `${safeDir}${path.sep}`],
+		["a relative path", () => path.relative(process.cwd(), safeDir)],
+	])("should permit a file in cwd when cwd is %s", (_name, getCwd) => {
+		const cwd = getCwd();
+		const cache = new FileEntryCache({ cwd, restrictAccessToCwd: true });
+		const filePath = path.join(safeDir, "allowed.js");
+
+		expect(cache.getAbsolutePath(filePath)).toBe(filePath);
+		expect(
+			cache.getAbsolutePath(path.relative(path.resolve(cwd), filePath)),
+		).toBe(filePath);
 	});
 
 	test("should sanitize null bytes from paths", () => {

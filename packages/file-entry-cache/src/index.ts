@@ -34,7 +34,7 @@ export type FileEntryCacheOptions = {
 	hashAlgorithm?: string;
 	/** Current working directory for resolving relative paths (default: process.cwd()) */
 	cwd?: string;
-	/** Throw an error for a relative path that goes out of cwd (default: false) */
+	/** Throw an error for a relative or absolute path that is out of cwd (default: false) */
 	restrictAccessToCwd?: boolean;
 	/** Whether to use absolute path as cache key (default: false) */
 	useAbsolutePathAsKey?: boolean;
@@ -726,46 +726,20 @@ export class FileEntryCache {
 	/**
 	 * Get the Absolute Path. If it is already absolute it will return the path as is.
 	 * When restrictAccessToCwd is enabled, ensures the resolved path stays within cwd boundaries.
+	 * This also applies to a path that is already absolute, and normalizes it.
 	 * @method getAbsolutePath
 	 * @param filePath - The file path to get the absolute path for
 	 * @returns {string}
 	 * @throws {Error} When restrictAccessToCwd is true and path would resolve outside cwd
 	 */
 	public getAbsolutePath(filePath: string): string {
-		if (this.isRelativePath(filePath)) {
-			// Sanitize the path to remove any null bytes
-			const sanitizedPath = filePath.replace(/\0/g, "");
-
-			// Resolve the path - this handles all .. and . sequences correctly
-			const resolved = path.resolve(this._cwd, sanitizedPath);
-
-			// Check if strict path checking is enabled
-			if (this._restrictAccessToCwd) {
-				// Normalize both paths for comparison to handle edge cases
-				const normalizedResolved = path.normalize(resolved);
-				const normalizedCwd = path.normalize(this._cwd);
-
-				// Check if the resolved path is within the cwd boundaries
-				// We need to handle both the case where it equals cwd and where it's a subdirectory
-				const isWithinCwd =
-					normalizedResolved === normalizedCwd ||
-					normalizedResolved.startsWith(normalizedCwd + path.sep);
-
-				if (!isWithinCwd) {
-					throw new Error(
-						`Path traversal attempt blocked: "${filePath}" resolves outside of working directory "${this._cwd}"`,
-					);
-				}
-			}
-
-			return resolved;
-		}
-		return filePath;
+		return this.getAbsolutePathWithCwd(filePath, this._cwd);
 	}
 
 	/**
 	 * Get the Absolute Path with a custom working directory. If it is already absolute it will return the path as is.
 	 * When restrictAccessToCwd is enabled, ensures the resolved path stays within the provided cwd boundaries.
+	 * This also applies to a path that is already absolute, and normalizes it.
 	 * @method getAbsolutePathWithCwd
 	 * @param filePath - The file path to get the absolute path for
 	 * @param cwd - The custom working directory to resolve relative paths from
@@ -773,35 +747,37 @@ export class FileEntryCache {
 	 * @throws {Error} When restrictAccessToCwd is true and path would resolve outside the provided cwd
 	 */
 	public getAbsolutePathWithCwd(filePath: string, cwd: string): string {
-		if (this.isRelativePath(filePath)) {
-			// Sanitize the path to remove any null bytes
-			const sanitizedPath = filePath.replace(/\0/g, "");
-
-			// Resolve the path - this handles all .. and . sequences correctly
-			const resolved = path.resolve(cwd, sanitizedPath);
-
-			// Check if strict path checking is enabled
-			if (this._restrictAccessToCwd) {
-				// Normalize both paths for comparison to handle edge cases
-				const normalizedResolved = path.normalize(resolved);
-				const normalizedCwd = path.normalize(cwd);
-
-				// Check if the resolved path is within the cwd boundaries
-				// We need to handle both the case where it equals cwd and where it's a subdirectory
-				const isWithinCwd =
-					normalizedResolved === normalizedCwd ||
-					normalizedResolved.startsWith(normalizedCwd + path.sep);
-
-				if (!isWithinCwd) {
-					throw new Error(
-						`Path traversal attempt blocked: "${filePath}" resolves outside of working directory "${cwd}"`,
-					);
-				}
-			}
-
-			return resolved;
+		const isRelative = this.isRelativePath(filePath);
+		if (!isRelative && !this._restrictAccessToCwd) {
+			return filePath;
 		}
-		return filePath;
+
+		// Sanitize a relative path to remove any null bytes
+		const sanitizedPath = isRelative ? filePath.replace(/\0/g, "") : filePath;
+
+		// Resolve the path - this handles all .. and . sequences correctly
+		const resolved = path.resolve(cwd, sanitizedPath);
+
+		if (this._restrictAccessToCwd && !this.isWithinCwd(resolved, cwd)) {
+			throw new Error(
+				`Path traversal attempt blocked: "${filePath}" resolves outside of working directory "${cwd}"`,
+			);
+		}
+
+		return resolved;
+	}
+
+	/**
+	 * Check if a resolved path is the working directory or is in it. path.relative() gives the correct
+	 * result for a root directory, a trailing separator, a relative cwd, and a different Windows drive.
+	 */
+	private isWithinCwd(resolvedPath: string, cwd: string): boolean {
+		const relative = path.relative(path.resolve(cwd), resolvedPath);
+		return (
+			relative !== ".." &&
+			!relative.startsWith(`..${path.sep}`) &&
+			!path.isAbsolute(relative)
+		);
 	}
 
 	/**
