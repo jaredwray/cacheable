@@ -28,9 +28,11 @@ overrides:
   # It also fixes CVE-2026-116592, CVE-2026-133890, CVE-2026-139829, CVE-2026-139849, and CVE-2026-141996.
   # The same pin selects the fix for AIKIDO-2026-846025, AIKIDO-2026-393834, and AIKIDO-2026-159850.
   "undici@>=7.0.0 <8.0.0": 7.30.5
-  # GHSA-37g9-w4hg-h9qr is CVE-2026-140009. miniflare pins ws 8.21.0.
-  # That pin cannot reach 8.23.0. This override selects that release.
-  "ws@>=8.0.0 <9.0.0": 8.23.0
+  # miniflare pins ws 8.21.0. That pin cannot reach 8.23.4.
+  # This override selects 8.23.4 for CVE-2026-162250, CVE-2026-162251,
+  # CVE-2026-162252, and CVE-2026-162253.
+  # The same pin keeps the fix for CVE-2026-140009.
+  "ws@>=8.0.0 <9.0.0": 8.23.4
   # CVE-2026-27903 and CVE-2026-27904. minimatch 3.1.5 includes the 3.x fix.
   "minimatch@>=10.0.0 <11.0.0": 10.2.6
   # CVE-2026-102276, CVE-2026-102278, and the other brace-expansion DoS fixes.
