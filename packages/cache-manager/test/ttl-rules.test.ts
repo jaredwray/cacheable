@@ -1,4 +1,5 @@
 import { setTimeout as sleep } from "node:timers/promises";
+import { KeyvCacheableMemory } from "cacheable";
 import { Keyv } from "keyv";
 import { Keyv as KeyvV5 } from "keyv-v5";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -294,6 +295,62 @@ describe("ttl in wrap()", () => {
 			expect(await readStores(cache)).toEqual([expected, "no expiry"]);
 		},
 	);
+
+	it.each([
+		{ options: {}, expected: 3000 },
+		{ options: { ttl: null }, expected: 3000 },
+		{ options: { ttl: () => 5000 }, expected: 3000 },
+		{ options: { ttl: 1000 }, expected: 1000 },
+	])(
+		"a copy with $options does not live longer than the value in the lower store",
+		async ({ options, expected }) => {
+			const cache = createCache({
+				stores: [new Keyv(), createKeyvV5(), new Keyv()],
+				ttl: minute,
+			});
+			await cache.stores[2].set("key", "lower", 3000);
+			expect(await cache.wrap("key", () => "new", options)).toBe("lower");
+			expect(await readStores(cache)).toEqual([expected, expected, 3000]);
+		},
+	);
+
+	it.each([
+		{ name: "no default", upper: () => new Keyv(), expected: 3000 },
+		{
+			name: "a longer default",
+			upper: () => new Keyv({ ttl: 5000 }),
+			expected: 3000,
+		},
+		{
+			name: "a shorter default",
+			upper: () => new Keyv({ ttl: 1000 }),
+			expected: 1000,
+		},
+		{
+			name: "a shorter default in the storage adapter",
+			upper: () => new Keyv({ store: new KeyvCacheableMemory({ ttl: "1s" }) }),
+			expected: 1000,
+		},
+	])(
+		"a copy with no ttl in an upper store with $name lives for $expected ms",
+		async ({ upper, expected }) => {
+			const cache = createCache({ stores: [upper(), new Keyv()] });
+			await cache.stores[1].set("key", "lower", 3000);
+			await cache.wrap("key", () => "new");
+			vi.setSystemTime(Date.now() + expected - 1);
+			expect(await cache.stores[0].get("key")).toBe("lower");
+			vi.setSystemTime(Date.now() + 2);
+			expect(await cache.stores[0].get("key")).toBeUndefined();
+		},
+	);
+
+	it("a value with no time left does not get a copy", async () => {
+		const cache = createCache({ stores: [new Keyv(), new Keyv()] });
+		await cache.stores[1].set("key", "lower", 3000);
+		vi.setSystemTime(Date.now() + 3000);
+		expect(await cache.wrap("key", () => "new", 5000)).toBe("lower");
+		expect(await readStore(cache.stores[0])).toBe("missing");
+	});
 
 	it.each([
 		{ ttl: 0, expected: ["missing", "missing"] },

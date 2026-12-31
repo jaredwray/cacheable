@@ -12,6 +12,7 @@ import {
 	omittedTtl,
 	resolveTtl,
 	type TtlInput,
+	toCopyTtl,
 	toExpires,
 	toStoreTtl,
 } from "./ttl.js";
@@ -302,12 +303,18 @@ export const createCache = (options?: CreateCacheOptions): Cache => {
 		key: string,
 		value: T,
 		ttl: number | undefined,
+		remainingTtl?: number,
 	): Promise<T> => {
 		try {
 			const promises = stores.map(async (store, i) => {
-				await (isExpiredTtl(ttl)
+				// Only a copy from a lower store has `remainingTtl`.
+				const storeTtl =
+					remainingTtl === undefined
+						? ttl
+						: toCopyTtl(ttl, remainingTtl, store);
+				await (isExpiredTtl(storeTtl)
 					? store.delete(key)
-					: store.set(key, value, toStoreTtl(ttl, store)));
+					: store.set(key, value, toStoreTtl(storeTtl, store)));
 				eventEmitter.emit("set", { key, value, store: _storeLabel(i) });
 			});
 
@@ -474,8 +481,13 @@ export const createCache = (options?: CreateCacheOptions): Cache => {
 			let rawData: StoredDataRaw<T> | undefined;
 			let i = 0;
 			let remainingTtl: number | undefined;
-			const fill = (targets: Keyv[], value: T, ttl: number | undefined) => {
-				const write = () => set(targets, key, value, ttl);
+			const fill = (
+				targets: Keyv[],
+				value: T,
+				ttl: number | undefined,
+				remainingTtl?: number,
+			) => {
+				const write = () => set(targets, key, value, ttl, remainingTtl);
 				return scope ? scope.write(write) : write().then(() => true);
 			};
 
@@ -536,7 +548,12 @@ export const createCache = (options?: CreateCacheOptions): Cache => {
 			}
 
 			if (!shouldRefresh && i > 0) {
-				const done = fill(stores.slice(0, i), value, resolveWrapTtl(value));
+				const done = fill(
+					stores.slice(0, i),
+					value,
+					resolveWrapTtl(value),
+					remainingTtl,
+				);
 				if (!scope || !nonBlocking) await done;
 			}
 
