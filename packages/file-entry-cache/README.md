@@ -128,8 +128,10 @@ const cache2 = fileEntryCache.createFromFile('/path/to/cache/file', {
 - Node.js 22.19 or later is necessary.
 - `normalizeEntries()` with no argument and `getFileDescriptorsByPath()` give the files in the sequence in which the cache added each key. `cache.keys()` and the cache file have the same sequence. A key that you remove and add again, or rename, goes to the end. In `v11`, a hash of each key set the sequence. After you load a cache file, the sequence is the sequence in the cache file.
 - The `cache` property is a `FlatCache` instance from `flat-cache` version 7. Refer to [Breaking Changes from v6 to v7](https://github.com/jaredwray/cacheable/tree/main/packages/flat-cache#breaking-changes-from-v6-to-v7) for its changes.
+- With `restrictAccessToCwd: true`, an absolute path out of `cwd` throws an error. In `v11`, the option examined only relative paths. The default is `false`, thus this has an effect only if you set the option. If a saved cache contains such a path, `normalizeEntries()` with no argument also throws. Use `removeEntry()` to remove the path from the cache.
+- With `restrictAccessToCwd: true`, `cwd` can be a root directory, a relative path, or a path with a trailing separator. In `v11`, the option blocked each relative path for these values.
 
-The API of `FileEntryCache` does not change. The format of the cache file does not change. `v12` reads a cache file that `v11` wrote, and `v11` reads a cache file that `v12` wrote.
+The functions and types of `FileEntryCache` do not change. The format of the cache file does not change. `v12` reads a cache file that `v11` wrote, and `v11` reads a cache file that `v12` wrote.
 
 # Changes from v10 to v11
 
@@ -214,7 +216,7 @@ All options from `FileEntryCacheOptions` except `cache`:
 - `useCheckSum?` - If `true` it will use a checksum to determine if the file has changed. Default is `false`
 - `hashAlgorithm?` - The algorithm to use for the checksum. Default is `md5`
 - `cwd?` - The current working directory for resolving relative paths. Default is `process.cwd()`
-- `restrictAccessToCwd?` - If `true` restricts file access to within `cwd` boundaries. Default is `false`
+- `restrictAccessToCwd?` - If `true`, a relative or absolute path that is out of `cwd` throws an error. Default is `false`
 - `useAbsolutePathAsKey?` - If `true` uses absolute paths as cache keys. Default is `false`
 - `logger?` - A logger instance for debugging. Default is `undefined`
 
@@ -223,7 +225,7 @@ All options from `FileEntryCacheOptions` except `cache`:
 - `useCheckSum?` - If `true` it will use a checksum to determine if the file has changed. Default is `false`
 - `hashAlgorithm?` - The algorithm to use for the checksum. Default is `md5` but can be any algorithm supported by `crypto.createHash`
 - `cwd?` - The current working directory for resolving relative paths. Default is `process.cwd()`
-- `restrictAccessToCwd?` - If `true` restricts file access to within `cwd` boundaries, preventing path traversal attacks. Default is `true`
+- `restrictAccessToCwd?` - If `true`, a relative or absolute path that is out of `cwd` throws an error. Default is `false`
 - `logger?` - A logger instance compatible with Pino logger interface for debugging and monitoring. Default is `undefined`
 - `cache.ttl?` - The time to live for the cache in milliseconds. Default is `0` which means no expiration
 - `cache.lruSize?` - The number of items to keep in the cache. Default is `0` which means no limit
@@ -242,7 +244,7 @@ All options from `FileEntryCacheOptions` except `cache`:
 - `hashAlgorithm: string` - The algorithm to use for the checksum. Default is `md5` but can be any algorithm supported by `crypto.createHash`
 - `getHash(buffer: Buffer): string` - Gets the hash of a buffer used for checksums
 - `cwd: string` - The current working directory for resolving relative paths. Default is `process.cwd()`
-- `restrictAccessToCwd: boolean` - If `true` restricts file access to within `cwd` boundaries. Default is `true`
+- `restrictAccessToCwd: boolean` - If `true`, a relative or absolute path that is out of `cwd` throws an error. Default is `false`
 - `useAbsolutePathAsKey: boolean` - If `true` uses absolute paths as cache keys. Default is `false` to maintain better cache portability
 - `logger: ILogger | undefined` - A logger instance for debugging and monitoring cache operations
 - `createFileKey(filePath: string): string` - Returns the cache key for the file path (returns the path exactly as provided when `useAbsolutePathAsKey` is `false`, otherwise returns the absolute path).
@@ -256,8 +258,8 @@ All options from `FileEntryCacheOptions` except `cache`:
 - `analyzeFiles(files: string[])` will return `AnalyzedFiles` object with `changedFiles`, `notFoundFiles`, and `notChangedFiles` as FileDescriptor arrays.
 - `getUpdatedFiles(files: string[])` will return an array of `FileEntryDescriptor` objects that have changed.
 - `getFileDescriptorsByPath(filePath: string): FileEntryDescriptor[]` will return an array of `FileEntryDescriptor` objects that starts with the path prefix specified.
-- `getAbsolutePath(filePath: string): string` - Resolves a relative path to absolute using the configured `cwd`. Returns absolute paths unchanged. When `restrictAccessToCwd` is enabled, throws an error if the path resolves outside `cwd`.
-- `getAbsolutePathWithCwd(filePath: string, cwd: string): string` - Resolves a relative path to absolute using a custom working directory. When `restrictAccessToCwd` is enabled, throws an error if the path resolves outside the provided `cwd`.
+- `getAbsolutePath(filePath: string): string` - Resolves a relative path to absolute using the configured `cwd`. Returns absolute paths unchanged. When `restrictAccessToCwd` is enabled, throws an error if a relative or absolute path resolves outside `cwd`, and normalizes an absolute path.
+- `getAbsolutePathWithCwd(filePath: string, cwd: string): string` - Resolves a relative path to absolute using a custom working directory. When `restrictAccessToCwd` is enabled, throws an error if a relative or absolute path resolves outside the provided `cwd`.
 
 # Get File Descriptor
 
@@ -381,14 +383,17 @@ if (fileDescriptor.notFound) {
 
 # Path Security and Traversal Prevention
 
-The `restrictAccessToCwd` option provides security against path traversal attacks by restricting file access to within the configured `cwd` boundaries. **This is enabled by default (since v11)** to ensure secure defaults when processing untrusted input or when running in security-sensitive environments.
+The `restrictAccessToCwd` option blocks a relative or absolute path that is out of the configured `cwd`. **This option is `false` by default.** Set it to `true` if your application gets file paths from input that you do not trust.
+
+**The option does not examine the target of a symbolic link.** A symbolic link in `cwd` can give access to a file out of `cwd`. If a user can make files in `cwd`, use `fs.realpathSync()` to examine the path before you call the cache.
 
 ## Basic Usage
 
 ```javascript
-// restrictAccessToCwd is enabled by default for security
+// Set restrictAccessToCwd to true, because the default is false
 const cache = new FileEntryCache({
-    cwd: '/project/root'
+    cwd: '/project/root',
+    restrictAccessToCwd: true
 });
 
 // This will work - file is within cwd
@@ -401,24 +406,27 @@ try {
     console.error(error); // Path traversal attempt blocked
 }
 
-// To allow parent directory access (not recommended for untrusted input)
+// The default permits access to a parent directory (not recommended for untrusted input)
 const unsafeCache = new FileEntryCache({
-    cwd: '/project/root',
-    restrictAccessToCwd: false  // Explicitly disable protection
+    cwd: '/project/root'
 });
 ```
 
 ## Security Features
 
-When `restrictAccessToCwd` is enabled:
-- **Path Traversal Prevention**: Blocks attempts to access files outside the working directory using `../` sequences
-- **Null Byte Protection**: Automatically removes null bytes from paths to prevent injection attacks
-- **Path Normalization**: Cleans and normalizes paths to prevent bypass attempts
+When `restrictAccessToCwd` is `true`:
+- **Path Traversal Prevention**: Blocks a relative path that uses `../` to go out of the working directory
+- **Absolute Path Check**: Blocks an absolute path that is out of the working directory
+- **Path Normalization**: Normalizes each path before it compares the path with `cwd`
+
+The cache always removes null bytes from a relative path. This does not depend on `restrictAccessToCwd`.
 
 ## Use Cases
 
 ### Build Tools with Untrusted Input
 ```javascript
+import fileEntryCache from 'file-entry-cache';
+
 // Secure build tool configuration
 const cache = fileEntryCache.create('.buildcache', './cache', {
   useCheckSum: true,
@@ -426,7 +434,7 @@ const cache = fileEntryCache.create('.buildcache', './cache', {
   restrictAccessToCwd: true  // Enable strict path checking for security
 });
 
-// Process user-provided file paths safely
+// Process file paths that a user gives
 function processUserFile(userProvidedPath) {
     try {
         const descriptor = cache.getFileDescriptor(userProvidedPath);
@@ -447,14 +455,14 @@ function processUserFile(userProvidedPath) {
 // Strict security for CI/CD pipelines
 const cache = new FileEntryCache({
     cwd: process.env.GITHUB_WORKSPACE || process.cwd(),
-    restrictAccessToCwd: true,  // Prevent access outside workspace
+    restrictAccessToCwd: true,  // Block paths that are out of the workspace
     useCheckSum: true   // Content-based validation
 });
 
-// All file operations are now restricted to the workspace
+// Each path must stay in the workspace
 cache.getFileDescriptor('./src/app.js');  // ✓ Allowed
-cache.getFileDescriptor('/other-project/app.js'); // ✗ Blocked (absolute path outside cwd)
 cache.getFileDescriptor('../../../root'); // ✗ Blocked (path traversal)
+cache.getFileDescriptor('/other-project/app.js'); // ✗ Blocked (absolute path out of cwd)
 ```
 
 ### Dynamic Security Control
@@ -475,23 +483,16 @@ cache.restrictAccessToCwd = false;
 
 ## Default Behavior
 
-**As of v11, `restrictAccessToCwd` is enabled by default** to provide secure defaults. This means:
-- Path traversal attempts using `../` are blocked
-- File access is restricted to within the configured `cwd`
-- Null bytes in paths are automatically sanitized
+`restrictAccessToCwd` is `false` by default. Thus a relative path that uses `../` can go out of `cwd`, as in `v10`. You do not need a change to keep this behavior when you upgrade from `v10` or earlier.
 
-### Migrating from v10 or Earlier
-
-If you're upgrading from v10 or earlier and need to maintain the previous behavior (for example, if your code legitimately accesses parent directories), you can explicitly disable strict paths:
+We recommend `restrictAccessToCwd: true` for input that you do not trust:
 
 ```javascript
 const cache = new FileEntryCache({
     cwd: process.cwd(),
-    restrictAccessToCwd: false  // Restore v10 behavior
+    restrictAccessToCwd: true
 });
 ```
-
-However, we strongly recommend keeping `restrictAccessToCwd: true` and adjusting your code to work within the security boundaries, especially when processing any untrusted input.
 
 # Using Checksums to Determine if a File has Changed (useCheckSum)
 

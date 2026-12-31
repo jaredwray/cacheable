@@ -387,7 +387,7 @@ If you make a store with `createKeyv()` or `KeyvCacheableMemory`, use the `ttl` 
 
 ## Retrieving raw cache entries
 
-The `get` and `getMany` methods support a `raw` option, which returns the full stored metadata (`StoredDataRaw<T>`) instead of just the value:
+The `getRaw` and `getManyRaw` methods return the full stored entry (`StoredDataRaw<T>`). The `get` and `getMany` methods return only the value:
 
 ```typescript
 import { Cacheable } from 'cacheable';
@@ -401,18 +401,18 @@ await cache.set('user:1', { name: 'Alice' });
 const user = await cache.get<{ name: string }>('user:1');
 console.log(user); // { name: 'Alice' }
 
-// with raw: full record including expiration
-const raw = await cache.get<{ name: string }>('user:1', { raw: true });
-console.log(raw.value);   // { name: 'Alice' }
-console.log(raw.expires); // e.g. 1677628495000 or null
+// getRaw: the full entry with its expiration time
+const raw = await cache.getRaw<{ name: string }>('user:1');
+console.log(raw?.value);   // { name: 'Alice' }
+console.log(raw?.expires); // e.g. 1677628495000, or undefined for no expiration time
 ```
 
 ```typescript
-// getMany with raw option
+// getManyRaw: one entry for each key, or undefined for a cache miss
 await cache.set('a', 1);
 await cache.set('b', 2);
 
-const raws = await cache.getMany<number>(['a', 'b'], { raw: true });
+const raws = await cache.getManyRaw<number>(['a', 'b']);
 raws.forEach((entry, idx) => {
   console.log(`key=${['a','b'][idx]}, value=${entry?.value}, expires=${entry?.expires}`);
 });
@@ -921,9 +921,9 @@ _This does not enable statistics for your layer 2 cache as that is a distributed
 * `set(key, value, ttlOrOptions?)`: Sets a value in the cache. The third argument can be a `ttl` or an options object such as `{ ttl: '1h', tags: ['entity:42'] }`. A `ttl` of zero or less [deletes the key](#default-ttl-and-ttl-on-a-write).
 * `setMany([{key, value, ttl?, tags?}])`: Sets multiple values in the cache. If a key is in more than one item, the last item wins.
 * `get(key)`: Gets a value from the cache.
-* `get(key, { raw: true })`: Gets a raw value from the cache.
+* `getRaw(key)`: Gets the raw entry of a key from the cache, with its `value` and `expires`.
 * `getMany([keys])`: Gets multiple values from the cache.
-* `getMany([keys], { raw: true })`: Gets multiple raw values from the cache.
+* `getManyRaw([keys])`: Gets the raw entries of multiple keys from the cache.
 * `has(key)`: Checks if a value exists in the cache.
 * `hasMany([keys])`: Checks if multiple values exist in the cache.
 * `take(key)`: Takes a value from the cache and deletes it.
