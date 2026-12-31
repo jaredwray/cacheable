@@ -1,6 +1,6 @@
 {
   "name": "cache-manager",
-  "version": "7.2.12",
+  "version": "8.0.0",
   "description": "Cache Manager for Node.js",
   "type": "module",
   "main": "./dist/index.cjs",
