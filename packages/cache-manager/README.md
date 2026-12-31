@@ -282,11 +282,13 @@ Here is an example using `lru-cache`:
 ```ts
 import { createCache } from 'cache-manager';
 import { Keyv } from 'keyv';
-import { LRU } from 'lru-cache';
+import { LRUCache } from 'lru-cache';
 
-const keyv = new Keyv({ store: new LRU({ max: 5000, maxAge: 60000 }) });
+const keyv = new Keyv({ store: new LRUCache({ max: 5000, ttl: 60000 }) });
 const cache = createCache({ stores: [keyv] });
 ```
+
+Use `lru-cache` version 11.5.4 or later. With versions 11.3.0 to 11.5.3, Keyv 6.2.0 and earlier do not save a value that has a `ttl`.
 
 ## Options
 - **stores**?: Keyv[]

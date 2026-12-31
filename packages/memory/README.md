@@ -56,7 +56,7 @@ await cacheable.set('key', 'value', 1000);
 const value = await cacheable.get('key');
 ```
 
-In this example, the primary store we will use `lru-cache` and the secondary store is Redis. You can also set multiple stores in the options:
+In this example, the `lruSize` option sets a limit on the number of keys:
 
 ```javascript
 import { CacheableMemory } from '@cacheable/memory';

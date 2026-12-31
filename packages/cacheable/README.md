@@ -87,12 +87,14 @@ In this example, the primary store we will use `lru-cache` and the secondary sto
 import { Cacheable } from 'cacheable';
 import { Keyv } from 'keyv';
 import KeyvRedis from '@keyv/redis';
-import { LRUCache } from 'lru-cache'
+import { LRUCache } from 'lru-cache';
 
-const primary = new Keyv({store: new LRUCache()});
+const primary = new Keyv({store: new LRUCache({ max: 5000 })});
 const secondary = new KeyvRedis('redis://user:pass@localhost:6379');
 const cache = new Cacheable({primary, secondary});
 ```
+
+Use `lru-cache` version 11.5.4 or later. With versions 11.3.0 to 11.5.3, Keyv 6.2.0 and earlier do not save a value that has a `ttl`.
 
 This is a more advanced example and not needed for most use cases.
 
