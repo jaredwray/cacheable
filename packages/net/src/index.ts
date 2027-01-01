@@ -1,5 +1,6 @@
 import { Cacheable, type CacheableOptions } from "cacheable";
 import { Hookified, type HookifiedOptions } from "hookified";
+import type { CoalesceOptions } from "./coalesce.js";
 import {
 	type DnsOptions,
 	type DnsRecordType,
@@ -94,7 +95,8 @@ export type CacheableNetOptions = {
 	 * parse: (text) => superjson.parse(text)
 	 */
 	parse?: ParseType;
-} & HookifiedOptions;
+} & CoalesceOptions &
+	HookifiedOptions;
 
 /**
  * Function type for converting JavaScript values to strings.
@@ -115,6 +117,7 @@ export type ParseType = (value: string) => unknown;
 export class CacheableNet extends Hookified {
 	private _cache: Cacheable = new Cacheable();
 	private _httpCachePolicy = true;
+	private _coalesce?: boolean;
 	private _stringify: StringifyType = JSON.stringify;
 	private _parse: ParseType = JSON.parse;
 
@@ -131,6 +134,8 @@ export class CacheableNet extends Hookified {
 		if (options?.httpCachePolicy !== undefined) {
 			this._httpCachePolicy = options.httpCachePolicy;
 		}
+
+		this._coalesce = options?.coalesce;
 
 		if (options?.stringify) {
 			this._stringify = options?.stringify;
@@ -224,6 +229,7 @@ export class CacheableNet extends Hookified {
 			...options,
 			cache: this._cache,
 			httpCachePolicy: this._httpCachePolicy,
+			coalesce: options?.coalesce ?? this._coalesce,
 		};
 
 		return fetch(url, fetchOptions);
@@ -244,6 +250,7 @@ export class CacheableNet extends Hookified {
 			...options,
 			cache: this._cache,
 			httpCachePolicy: this._httpCachePolicy,
+			coalesce: options?.coalesce ?? this._coalesce,
 			method: "GET",
 		};
 
@@ -436,6 +443,7 @@ export class CacheableNet extends Hookified {
 			headers,
 			body: body as FetchOptions["body"],
 			httpCachePolicy: this._httpCachePolicy,
+			coalesce: options?.coalesce ?? this._coalesce,
 			method: "PUT",
 		};
 
@@ -661,6 +669,7 @@ export class CacheableNet extends Hookified {
 		const whoisOptions: WhoisOptions = {
 			...options,
 			cache: this._cache,
+			coalesce: options?.coalesce ?? this._coalesce,
 		};
 
 		// remove cache if they explicitly disable caching
@@ -685,6 +694,7 @@ export class CacheableNet extends Hookified {
 		const rdapOptions: RdapOptions = {
 			...options,
 			cache: this._cache,
+			coalesce: options?.coalesce ?? this._coalesce,
 		};
 
 		// remove cache if they explicitly disable caching
@@ -708,7 +718,11 @@ export class CacheableNet extends Hookified {
 		hostname: string,
 		options?: DnsOptions<T>,
 	): Promise<DnsResult<T>> {
-		return dns(hostname, { ...options, cache: this._cache });
+		return dns(hostname, {
+			...options,
+			cache: this._cache,
+			coalesce: options?.coalesce ?? this._coalesce,
+		});
 	}
 
 	/**
@@ -752,6 +766,8 @@ export {
 	type Response as FetchResponse,
 } from "./fetch.js";
 export {
+	RdapError,
+	type RdapErrorCode,
 	type RdapOptions,
 	type RdapResult,
 	rdap,

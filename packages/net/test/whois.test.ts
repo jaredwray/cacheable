@@ -528,6 +528,20 @@ describe("whois caching", () => {
 		expect(counter.state.connections - before).toBe(1);
 	});
 
+	test("does not share concurrent lookups when coalesce is false", async () => {
+		const net = new CacheableNet({ coalesce: false });
+		const before = counter.state.connections;
+		const options = { server: "127.0.0.1", port: counter.port, follow: false };
+		await Promise.all([
+			net.whois("separate.test", options),
+			net.whois("separate.test", options),
+		]);
+		expect(counter.state.connections - before).toBe(2);
+
+		await net.whois("separate.test", options);
+		expect(counter.state.connections - before).toBe(2);
+	});
+
 	test("does not cache when caching is disabled", async () => {
 		const cache = new Cacheable();
 		const before = counter.state.connections;

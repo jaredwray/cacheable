@@ -8,8 +8,9 @@ import {
 } from "node:dns";
 import { isIP } from "node:net";
 import { domainToASCII } from "node:url";
-import { coalesceAsync, shorthandToMilliseconds } from "@cacheable/utils";
+import { shorthandToMilliseconds } from "@cacheable/utils";
 import type { Cacheable } from "cacheable";
+import { type CoalesceOptions, runLookup } from "./coalesce.js";
 
 /**
  * The default TTL for the record types that have no TTL in the Node.js API.
@@ -123,7 +124,7 @@ export type DnsOptions<T extends DnsRecordType = DnsRecordType> = {
 	 * shorthand). Use `0` to disable this cache. @default "30s"
 	 */
 	negativeTtl?: number | string;
-};
+} & CoalesceOptions;
 
 /**
  * A DNS failure in a shape that each store can keep.
@@ -325,8 +326,9 @@ export async function dns<T extends DnsRecordType = "A">(
 
 	// Lookups share a query only when they use the same cache. Thus each cache
 	// gets its own entry.
-	const entry = await coalesceAsync<DnsResult | CachedFailure>(
+	const entry = await runLookup<DnsResult | CachedFailure>(
 		`net:${cache.cacheId}:${cacheKey}`,
+		options,
 		async () => {
 			const existing = await cache.get<DnsResult | CachedFailure>(cacheKey);
 			if (existing) {

@@ -1,7 +1,7 @@
 import { createConnection, isIPv4, isIPv6 } from "node:net";
 import { domainToASCII } from "node:url";
-import { coalesceAsync } from "@cacheable/utils";
 import type { Cacheable, CacheableTtl } from "cacheable";
+import { type CoalesceOptions, runLookup } from "./coalesce.js";
 import { assertTtl, setWithTtl } from "./ttl.js";
 
 /**
@@ -151,7 +151,7 @@ export type WhoisOptions = {
 	 * negative value, the cache does not keep the result.
 	 */
 	ttl?: CacheableTtl;
-};
+} & CoalesceOptions;
 
 /**
  * Open a raw WHOIS connection to a single server on TCP port 43, write the
@@ -577,7 +577,7 @@ export async function whois(
 		encoding: options.encoding,
 	})}`;
 
-	return coalesceAsync(`net:${cacheKey}`, async () => {
+	return runLookup(`net:${cacheKey}`, options, async () => {
 		const existing = await cache.get<WhoisResult>(cacheKey);
 		if (existing) {
 			return existing;

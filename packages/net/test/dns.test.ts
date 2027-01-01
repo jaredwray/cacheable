@@ -379,6 +379,21 @@ describe("dns cache", () => {
 		expect(server.queries).toHaveLength(1);
 	});
 
+	test("sends one query for each concurrent lookup when coalesce is false", async () => {
+		const server = await startDns(() => ({ answers: [a("192.0.2.1")] }));
+		const net = new CacheableNet({ coalesce: false });
+		const options = { servers: [server.address] };
+
+		await Promise.all([
+			net.dns("example.test", options),
+			net.dns("example.test", options),
+		]);
+		expect(server.queries).toHaveLength(2);
+
+		await net.dns("example.test", options);
+		expect(server.queries).toHaveLength(2);
+	});
+
 	test("keeps the record types of one hostname apart", async () => {
 		const server = await startDns((question) =>
 			question.startsWith("A ")
