@@ -67,8 +67,9 @@ export type RdapOptions = {
 	 */
 	ttl?: CacheableTtl;
 	/**
-	 * The maximum time in milliseconds for the full lookup, which includes the
-	 * bootstrap request. After this time, the lookup rejects with a `DOMException`
+	 * The maximum total time in milliseconds for the network requests of the
+	 * lookup, which include the bootstrap request. It does not include the time of
+	 * the cache store. After this time, the lookup rejects with a `DOMException`
 	 * whose `name` is `"TimeoutError"`. @default no limit
 	 */
 	timeout?: number;

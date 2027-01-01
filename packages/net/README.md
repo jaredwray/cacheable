@@ -622,7 +622,7 @@ const cached = await rdap('example.com', { cache });
 | `caching` | `boolean` | `true` | Disable caching for this lookup when `false` |
 | `cache` | `Cacheable` | instance cache | Cache instance (standalone `rdap` caches only when provided) |
 | `ttl` | `number \| string \| null` | instance default | [TTL override](#ttl-of-a-lookup) for the cached result |
-| `timeout` | `number` | – | The maximum time in milliseconds for the full lookup. After this time, the lookup rejects with an error whose `name` is `TimeoutError` |
+| `timeout` | `number` | – | The maximum total time in milliseconds for the network requests of the lookup. It does not include the time of the cache store. After this time, the lookup rejects with an error whose `name` is `TimeoutError` |
 | `coalesce` | `boolean` | `true` | Set to `false` to [send one request for each concurrent lookup](#request-coalescing) |
 
 ## RdapResult
