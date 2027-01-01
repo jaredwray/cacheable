@@ -1385,10 +1385,12 @@ describe("Cacheable Net", () => {
 	describe("Native fetch parity (local server)", () => {
 		let baseUrl = "";
 		let server: http.Server;
+		const requests: string[] = [];
 
 		beforeAll(async () => {
 			server = http.createServer((req, res) => {
 				const path = req.url ?? "/";
+				requests.push(path);
 				if (path.startsWith("/status/")) {
 					const code = Number.parseInt(path.slice("/status/".length), 10);
 					res.writeHead(code, { "content-type": "application/json" });
@@ -1436,5 +1438,32 @@ describe("Cacheable Net", () => {
 			const result = await net.get(`${baseUrl}/ok`);
 			expect(result.response.url).toBe(`${baseUrl}/ok`);
 		});
+
+		test.each([
+			["fetch", (net: CacheableNet, url: string) => net.fetch(url)],
+			["get", (net: CacheableNet, url: string) => net.get(url)],
+			[
+				"put",
+				(net: CacheableNet, url: string) =>
+					net.put(url, { a: 1 }, { caching: true }),
+			],
+		])(
+			"%s does not share concurrent requests when coalesce is false",
+			async (name, send) => {
+				const net = new CacheableNet({
+					httpCachePolicy: false,
+					coalesce: false,
+				});
+				const path = `/separate/${name}`;
+				const count = () => requests.filter((url) => url === path).length;
+				const url = `${baseUrl}${path}`;
+
+				await Promise.all([send(net, url), send(net, url)]);
+				expect(count()).toBe(2);
+
+				await send(net, url);
+				expect(count()).toBe(2);
+			},
+		);
 	});
 });
