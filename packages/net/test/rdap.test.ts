@@ -32,6 +32,21 @@ beforeAll(async () => {
 		const rdapBase = `${origin}/rdap-server/`;
 		const other = "https://unused.example/rdap/";
 
+		if (url === "/slow/dns.json") {
+			setTimeout(() => {
+				sendJson(res, 200, { services: [[["test"], [rdapBase]]] });
+			}, 200);
+			return;
+		}
+		if (url === "/stalled/dns.json") {
+			return;
+		}
+		if (url === "/rdap-server/domain/stalled.test") {
+			// Send the headers and a part of the body only.
+			res.writeHead(200, { "content-type": "application/rdap+json" });
+			res.write("{");
+			return;
+		}
 		if (url === "/rdap/dns.json") {
 			sendJson(res, 200, {
 				services: [
@@ -127,15 +142,22 @@ describe("rdap lookups", () => {
 	});
 
 	test("throws when the TLD is not in the bootstrap registry", async () => {
-		await expect(rdap("foo.unknown", { bootstrapUrl })).rejects.toThrow(
-			/No RDAP server found/,
-		);
+		await expect(rdap("foo.unknown", { bootstrapUrl })).rejects.toMatchObject({
+			name: "RdapError",
+			code: "NO_SERVER",
+			status: undefined,
+			message: 'No RDAP server found for "foo.unknown"',
+		});
 	});
 
 	test("throws when the bootstrap registry cannot be fetched", async () => {
 		await expect(
 			rdap("foo.test", { bootstrapUrl: `${origin}/missing-bootstrap` }),
-		).rejects.toThrow(/Failed to fetch RDAP bootstrap/);
+		).rejects.toMatchObject({
+			code: "BOOTSTRAP_FAILED",
+			status: 404,
+			message: expect.stringContaining("Failed to fetch RDAP bootstrap"),
+		});
 	});
 
 	test("uses an explicit server (without a trailing slash) and skips the bootstrap", async () => {
@@ -184,15 +206,18 @@ describe("rdap lookups", () => {
 	});
 
 	test("throws when the RDAP query returns a non-ok status", async () => {
-		await expect(rdap("missing.test", { bootstrapUrl })).rejects.toThrow(
-			/status 404/,
-		);
+		await expect(rdap("missing.test", { bootstrapUrl })).rejects.toMatchObject({
+			code: "REQUEST_FAILED",
+			status: 404,
+			message: expect.stringContaining("status 404"),
+		});
 	});
 
 	test("throws when the RDAP response is not valid JSON", async () => {
-		await expect(rdap("bad.test", { bootstrapUrl })).rejects.toThrow(
-			/not valid JSON/,
-		);
+		await expect(rdap("bad.test", { bootstrapUrl })).rejects.toMatchObject({
+			code: "INVALID_RESPONSE",
+			message: expect.stringContaining("not valid JSON"),
+		});
 	});
 });
 
@@ -213,6 +238,35 @@ describe("rdap caching", () => {
 		expect(countRequests("/rdap-server/domain/coal.test")).toBe(1);
 	});
 
+	test("does not share concurrent lookups when coalesce is false", async () => {
+		const net = new CacheableNet({ coalesce: false });
+		const before = countRequests("/rdap/dns.json");
+		const counts = () => [
+			countRequests("/rdap/dns.json") - before,
+			countRequests("/rdap-server/domain/separate.test"),
+		];
+		await Promise.all([
+			net.rdap("separate.test", { bootstrapUrl }),
+			net.rdap("separate.test", { bootstrapUrl }),
+		]);
+		expect(counts()).toEqual([2, 2]);
+
+		// The cache keeps the result and the bootstrap registry.
+		await net.rdap("separate.test", { bootstrapUrl });
+		await net.rdap("separate-2.test", { bootstrapUrl });
+		expect(counts()).toEqual([2, 2]);
+	});
+
+	test("lets one lookup replace the coalesce option of the instance", async () => {
+		const net = new CacheableNet({ coalesce: false });
+		const options = { bootstrapUrl, coalesce: true };
+		await Promise.all([
+			net.rdap("shared.test", options),
+			net.rdap("shared.test", options),
+		]);
+		expect(countRequests("/rdap-server/domain/shared.test")).toBe(1);
+	});
+
 	test("does not cache when caching is disabled", async () => {
 		const cache = new Cacheable();
 		await rdap("nc.test", { bootstrapUrl, cache, caching: false });
@@ -231,6 +285,30 @@ describe("rdap caching", () => {
 		await rdap("keyed.test", { bootstrapUrl, cache });
 		await rdap("keyed.test", { server: `${origin}/rdap-server`, cache });
 		expect(countRequests("/rdap-server/domain/keyed.test")).toBe(2);
+	});
+});
+
+describe("rdap timeout", () => {
+	test.each([
+		["the bootstrap registry", "foo.test", "stalled"],
+		["the body of the response", "stalled.test", "rdap"],
+	])("stops when %s does not arrive", async (_label, query, path) => {
+		await expect(
+			rdap(query, { bootstrapUrl: `${origin}/${path}`, timeout: 100 }),
+		).rejects.toMatchObject({ name: "TimeoutError" });
+	});
+
+	test("does not stop concurrent lookups that have no timeout", async () => {
+		const net = new CacheableNet();
+		const options = { bootstrapUrl: `${origin}/slow` };
+		const [short, same, different] = await Promise.allSettled([
+			net.rdap("patient.test", { ...options, timeout: 50 }),
+			net.rdap("patient.test", options),
+			net.rdap("patient-2.test", options),
+		]);
+		expect(short).toMatchObject({ reason: { name: "TimeoutError" } });
+		expect(same.status).toBe("fulfilled");
+		expect(different.status).toBe("fulfilled");
 	});
 });
 

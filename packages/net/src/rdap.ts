@@ -1,5 +1,5 @@
-import { coalesceAsync } from "@cacheable/utils";
 import type { Cacheable, CacheableTtl } from "cacheable";
+import { type CoalesceOptions, runLookup } from "./coalesce.js";
 import { type FetchOptions, fetch } from "./fetch.js";
 import { assertTtl, setWithTtl } from "./ttl.js";
 import {
@@ -66,7 +66,46 @@ export type RdapOptions = {
 	 * negative value, the cache does not keep the result.
 	 */
 	ttl?: CacheableTtl;
-};
+	/**
+	 * The maximum time in milliseconds for the full lookup, which includes the
+	 * bootstrap request. After this time, the lookup rejects with a `DOMException`
+	 * whose `name` is `"TimeoutError"`. @default no limit
+	 */
+	timeout?: number;
+} & CoalesceOptions;
+
+/**
+ * The cause of an {@link RdapError}:
+ * - `BOOTSTRAP_FAILED`: the IANA registry gave an HTTP error.
+ * - `NO_SERVER`: the IANA registry has no RDAP server for the query.
+ * - `REQUEST_FAILED`: the RDAP server gave an HTTP error, for example 404.
+ * - `INVALID_RESPONSE`: the RDAP server gave a response that is not JSON.
+ */
+export type RdapErrorCode =
+	| "BOOTSTRAP_FAILED"
+	| "NO_SERVER"
+	| "REQUEST_FAILED"
+	| "INVALID_RESPONSE";
+
+/**
+ * A failure of an RDAP lookup.
+ */
+export class RdapError extends Error {
+	public override readonly name = "RdapError";
+
+	/**
+	 * @param {string} message The error message.
+	 * @param {RdapErrorCode} code The cause of the failure.
+	 * @param {number} status The HTTP status, if the cause is an HTTP error.
+	 */
+	constructor(
+		message: string,
+		public readonly code: RdapErrorCode,
+		public readonly status?: number,
+	) {
+		super(message);
+	}
+}
 
 /**
  * Remove a trailing slash from a URL, if present.
@@ -233,6 +272,7 @@ async function resolveRdapBase(
 	type: WhoisQueryType,
 	options: RdapOptions,
 	cache: Cacheable | undefined,
+	signal: AbortSignal | undefined,
 ): Promise<string> {
 	if (options.server !== undefined) {
 		return options.server;
@@ -243,17 +283,28 @@ async function resolveRdapBase(
 	const url = `${base}/${bootstrapFileForType(type)}`;
 	// Do not forward caller headers (e.g. Authorization for a registry) to the
 	// public IANA bootstrap endpoint.
-	const response = await fetch(url, buildFetchOptions(undefined, cache));
+	const response = await fetch(url, {
+		...buildFetchOptions(undefined, cache),
+		signal,
+		// Different lookups can share this request. A timeout of one lookup must not
+		// stop the others.
+		coalesce: signal ? false : options.coalesce,
+	});
 	if (!response.ok) {
-		throw new Error(
+		throw new RdapError(
 			`Failed to fetch RDAP bootstrap from ${url}: ${response.status} ${response.statusText}`,
+			"BOOTSTRAP_FAILED",
+			response.status,
 		);
 	}
 	const bootstrap = JSON.parse(await response.text()) as RdapBootstrap;
 
 	const rdapBase = findRdapBase(bootstrap, type, normalized);
 	if (rdapBase === undefined) {
-		throw new Error(`No RDAP server found for "${normalized}"`);
+		throw new RdapError(
+			`No RDAP server found for "${normalized}"`,
+			"NO_SERVER",
+		);
 	}
 	return rdapBase;
 }
@@ -268,21 +319,27 @@ async function runRdap(
 	options: RdapOptions,
 	cache: Cacheable | undefined,
 ): Promise<RdapResult> {
-	const base = await resolveRdapBase(normalized, type, options, cache);
+	const signal =
+		options.timeout === undefined
+			? undefined
+			: AbortSignal.timeout(options.timeout);
+	const base = await resolveRdapBase(normalized, type, options, cache, signal);
 	const key = type === "asn" ? normalized.replace(/^as/i, "") : normalized;
 	const url = `${ensureTrailingSlash(base)}${rdapPathForType(type)}/${key}`;
 
 	// The RDAP result is cached at the rdap:<query> level with the requested TTL,
 	// so the final query is not cached again at the fetch layer (which would
 	// persist a GET:<url> entry that can outlive and bypass that TTL).
-	const response = await fetch(
-		url,
-		buildFetchOptions(options.headers, undefined),
-	);
+	const response = await fetch(url, {
+		...buildFetchOptions(options.headers, undefined),
+		signal,
+	});
 	const raw = await response.text();
 	if (!response.ok) {
-		throw new Error(
+		throw new RdapError(
 			`RDAP query for "${normalized}" failed with status ${response.status}`,
+			"REQUEST_FAILED",
+			response.status,
 		);
 	}
 
@@ -290,7 +347,10 @@ async function runRdap(
 	try {
 		data = JSON.parse(raw) as Record<string, unknown>;
 	} catch {
-		throw new Error(`RDAP response for "${normalized}" was not valid JSON`);
+		throw new RdapError(
+			`RDAP response for "${normalized}" was not valid JSON`,
+			"INVALID_RESPONSE",
+		);
 	}
 
 	return { query: normalized, type, server: base, raw, data };
@@ -329,7 +389,10 @@ export async function rdap(
 		headers: options.headers,
 	})}`;
 
-	return coalesceAsync(`net:${cacheKey}`, async () => {
+	// Lookups share a request only when they have the same timeout. Thus a short
+	// timeout does not stop a lookup with a longer one.
+	const lookupKey = `net:${cacheKey}:${options.timeout}`;
+	return runLookup(lookupKey, options, async () => {
 		const existing = await cache.get<RdapResult>(cacheKey);
 		if (existing) {
 			return existing;

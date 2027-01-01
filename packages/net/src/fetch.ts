@@ -1,7 +1,7 @@
-import { coalesceAsync } from "@cacheable/utils";
 import type { Cacheable } from "cacheable";
 import CachePolicy from "http-cache-semantics";
 import type { RequestInit, Response as UndiciResponse } from "undici";
+import { type CoalesceOptions, runLookup } from "./coalesce.js";
 
 // Use the runtime's own fetch so body classes (FormData, Blob, File,
 // URLSearchParams, ReadableStream) come from the same realm. Importing
@@ -95,7 +95,7 @@ export type FetchOptions = Omit<RequestInit, "cache"> & {
 	 * @default true
 	 */
 	httpCachePolicy?: boolean;
-};
+} & CoalesceOptions;
 
 // CachePolicy reads header names in lowercase. The cache is shared.
 // Build a lowercase record before each CachePolicy call.
@@ -188,8 +188,9 @@ export async function fetch(
 		// Capture the (now-narrowed) cache so it stays non-undefined inside the
 		// coalesce closure, where TypeScript would otherwise widen it again.
 		const cache = options.cache;
-		const cachedData = await coalesceAsync<CachedResponse>(
+		const cachedData = await runLookup<CachedResponse>(
 			`net:simple:${cacheKey}`,
+			options,
 			async () => {
 				const existing = await cache.get<CachedResponse>(cacheKey);
 				if (existing) {

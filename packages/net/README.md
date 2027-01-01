@@ -35,6 +35,7 @@
 * [Caching Control](#caching-control)
 * [HTTP Cache Semantics (RFC 7234)](#http-cache-semantics-rfc-7234)
 * [Simple Caching Mode](#simple-caching-mode)
+* [Request Coalescing](#request-coalescing)
 * [Custom Serialization](#custom-serialization)
 * [Error Handling](#error-handling)
 * [Using a Custom or Shared Cache](#using-a-custom-or-shared-cache)
@@ -51,6 +52,7 @@
   * [Standalone rdap](#standalone-rdap)
   * [RdapOptions](#rdapoptions)
   * [RdapResult](#rdapresult)
+  * [RdapError](#rdaperror)
   * [TTL of a Lookup](#ttl-of-a-lookup)
 * [DNS Lookups](#dns-lookups)
   * [Record Types](#record-types)
@@ -273,6 +275,24 @@ const { data } = await net.get('https://api.example.com/data');
 ```
 
 In either mode, error responses (`4xx` / `5xx`) are always returned to the caller but are **never** cached, so a transient failure is never replayed from a cache hit.
+
+# Request Coalescing
+
+Concurrent identical lookups share one upstream request. This applies to `whois`, `rdap`, `dns`, and requests in [simple caching mode](#simple-caching-mode). Set `coalesce: false` to send one request for each concurrent lookup. The cache continues to work.
+
+**Use `coalesce: false` on Cloudflare Workers.** There, a request cannot wait for the I/O of a different request. Without this option, the runtime stops some concurrent requests and they get HTTP 500.
+
+```javascript
+import { CacheableNet } from '@cacheable/net';
+
+const net = new CacheableNet({ coalesce: false });
+await net.rdap('example.com');
+
+// Replace the option of the instance for one lookup
+await net.rdap('example.com', { coalesce: true });
+```
+
+The standalone functions `fetch`, `whois`, `rdap`, and `dns` also have the `coalesce` option.
 
 # Custom Serialization
 
@@ -498,6 +518,7 @@ const result = await whois('example.com', { cache });
 | `caching` | `boolean` | `true` | Disable caching for this lookup when `false` |
 | `cache` | `Cacheable` | instance cache | Cache instance (standalone `whois` caches only when provided) |
 | `ttl` | `number \| string \| null` | instance default | [TTL override](#ttl-of-a-lookup) for the cached result |
+| `coalesce` | `boolean` | `true` | Set to `false` to [send one request for each concurrent lookup](#request-coalescing) |
 
 ## WhoisResult
 
@@ -601,6 +622,8 @@ const cached = await rdap('example.com', { cache });
 | `caching` | `boolean` | `true` | Disable caching for this lookup when `false` |
 | `cache` | `Cacheable` | instance cache | Cache instance (standalone `rdap` caches only when provided) |
 | `ttl` | `number \| string \| null` | instance default | [TTL override](#ttl-of-a-lookup) for the cached result |
+| `timeout` | `number` | – | The maximum time in milliseconds for the full lookup. After this time, the lookup rejects with an error whose `name` is `TimeoutError` |
+| `coalesce` | `boolean` | `true` | Set to `false` to [send one request for each concurrent lookup](#request-coalescing) |
 
 ## RdapResult
 
@@ -613,6 +636,31 @@ type RdapResult = {
   data: Record<string, unknown>;  // the parsed RDAP object
 };
 ```
+
+## RdapError
+
+`rdap` rejects with an `RdapError` when a server gives an answer that it cannot use. Read `error.code` to find the cause:
+
+| `code` | Cause | `status` |
+|--------|-------|----------|
+| `NO_SERVER` | The IANA registry has no RDAP server for the query. Many country domains have none | – |
+| `REQUEST_FAILED` | The RDAP server gave an HTTP error | The HTTP status |
+| `BOOTSTRAP_FAILED` | The IANA registry gave an HTTP error | The HTTP status |
+| `INVALID_RESPONSE` | The RDAP server gave a response that is not JSON | – |
+
+```javascript
+import { RdapError } from '@cacheable/net';
+
+try {
+  await net.rdap('example.com', { timeout: 5000 });
+} catch (error) {
+  if (error instanceof RdapError && error.status === 404 && error.code === 'REQUEST_FAILED') {
+    // The registry does not know this domain.
+  }
+}
+```
+
+A network failure rejects with the error of `fetch`.
 
 ## TTL of a Lookup
 
@@ -726,6 +774,7 @@ const cached = await dns('example.com', { cache });
 | `ttl` | `number \| string` | – | A TTL that replaces the TTL of the records |
 | `defaultTtl` | `number \| string` | `"5m"` | The TTL for all types other than `A` and `AAAA` |
 | `negativeTtl` | `number \| string` | `"30s"` | The TTL for a name that does not exist or has no records. Use `0` to disable |
+| `coalesce` | `boolean` | `true` | Set to `false` to [send one request for each concurrent lookup](#request-coalescing) |
 
 ## DnsResult
 
@@ -749,6 +798,7 @@ type CacheableNetOptions = {
   httpCachePolicy?: boolean;               // Enable HTTP cache semantics (default: true)
   stringify?: (value: unknown) => string;  // Custom serializer (default: JSON.stringify)
   parse?: (value: string) => unknown;      // Custom parser (default: JSON.parse)
+  coalesce?: boolean;                      // Share concurrent identical lookups (default: true)
 } & HookifiedOptions;
 ```
 
@@ -758,6 +808,7 @@ type CacheableNetOptions = {
 | `httpCachePolicy` | `boolean` | `true` | Use RFC 7234 HTTP cache semantics; set `false` for simple TTL-based caching |
 | `stringify` | `(value: unknown) => string` | `JSON.stringify` | Serializer for request bodies and cached values |
 | `parse` | `(value: string) => unknown` | `JSON.parse` | Parser for response bodies |
+| `coalesce` | `boolean` | `true` | [Share one request](#request-coalescing) between concurrent identical lookups. Set to `false` on Cloudflare Workers |
 
 Request options for the method helpers use `NetFetchOptions`, which extends the standard `fetch` `RequestInit` (minus `method` and `cache`, which are managed internally):
 
@@ -771,6 +822,7 @@ type NetFetchOptions = {
 type FetchOptions = Omit<RequestInit, 'cache'> & {
   cache?: Cacheable;          // Cache instance (used by the standalone functions)
   httpCachePolicy?: boolean;  // HTTP cache semantics for this request (standalone fetch only)
+  coalesce?: boolean;         // Share concurrent identical requests in simple caching mode
 };
 ```
 
@@ -806,6 +858,7 @@ Inherited from [`hookified`](https://npmjs.com/package/hookified): `on`, `once`,
 
 * `CacheableNet` — the main class.
 * `Net` — an alias for `CacheableNet`.
+* `RdapError` — the error of an RDAP lookup.
 
 **Standalone functions**
 
@@ -819,7 +872,7 @@ Inherited from [`hookified`](https://npmjs.com/package/hookified): `on`, `once`,
 * `CacheableNetOptions`, `NetFetchOptions`, `StringifyType`, `ParseType`
 * `FetchOptions`, `FetchRequestInit`, `FetchResponse`, `DataResponse`, `GetResponse`
 * `WhoisOptions`, `WhoisResult`, `WhoisFields`, `WhoisHop`, `WhoisQueryType`, `QueryWhoisServerOptions`
-* `RdapOptions`, `RdapResult`
+* `RdapOptions`, `RdapResult`, `RdapErrorCode`
 * `DnsOptions`, `DnsResult`, `DnsRecordType`, `DnsRecordMap`, `DnsTlsaRecord`
 
 > `FetchResponse` is the runtime `Response` type and `GetResponse` is a backward-compatible alias of `DataResponse`.
