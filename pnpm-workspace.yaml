@@ -57,5 +57,8 @@ overrides:
   # GHSA-wpgp-r9j3-rqqg. style-to-object 2.0.2 pins inline-style-parser 0.2.9.
   # That pin cannot reach 0.2.11. This override selects the patched release.
   inline-style-parser: 0.2.11
+  # The ESLint test of file-entry-cache must use the build of this workspace.
+  # ESLint accepts file-entry-cache <12, thus the registry release is the default.
+  "eslint>file-entry-cache": "workspace:*"
 patchedDependencies:
   cli-highlight@2.1.11: patches/cli-highlight@2.1.11.patch
